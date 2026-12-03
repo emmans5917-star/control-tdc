@@ -783,7 +783,7 @@ GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO authenticated;</textarea>
 
     // Credenciales públicas de tu proyecto Supabase (protegidas por Login + RLS en la nube)
     const DEFAULT_SUPABASE_URL = 'https://jbgslvgjvzelwgzucshx.supabase.co';
-    const DEFAULT_SUPABASE_KEY = 'sb_publishable_oD3lMDOk553NY1cwY2EB-w_idxehFpR';
+    const DEFAULT_SUPABASE_KEY = 'PEGA_AQUI_TU_PUBLISHABLE_KEY_DE_SUPABASE';
 
     let sbClient = null;
     let isCloudConnected = false;
@@ -877,7 +877,6 @@ GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO authenticated;</textarea>
       ]
     };
 
-    let appState = {
     let referenceDateStr = '';
 
     // =========================================================================
@@ -2334,6 +2333,12 @@ GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO authenticated;</textarea>
 
     // Inicialización al cargar la página
     window.onload = async function() {
+      // Si aún no hay sesión de Supabase activa, limpiar caché local antigua para no mostrar datos sin autenticar
+      const rawCfg = localStorage.getItem(SB_CONFIG_KEY);
+      if (!rawCfg && !DEFAULT_SUPABASE_KEY.includes('PEGA_AQUI')) {
+        localStorage.removeItem(STORAGE_KEY);
+      }
+
       loadState();
       populateCardSelectors();
 

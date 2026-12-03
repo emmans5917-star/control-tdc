@@ -1,0 +1,2349 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FinanzasMX — Control de Tarjetas de Crédito</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Google Fonts: Inter -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <!-- Font Awesome para iconos -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" />
+  <!-- SheetJS (xlsx) para importar archivos .xlsx / .xls directamente -->
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <!-- Cliente oficial de Supabase JS v2 -->
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'sans-serif'],
+          },
+        },
+      },
+    };
+  </script>
+  <style>
+    body {
+      font-family: 'Inter', sans-serif;
+      background-color: #f4f6f9;
+      color: #0f172a;
+    }
+    /* Estilos personalizados para barra de desplazamiento suave */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: #f1f5f9;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #cbd5e1;
+      border-radius: 9999px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: #94a3b8;
+    }
+    /* Animaciones suaves */
+    .card-hover {
+      transition: transform 0.2s ease, box-shadow 0.2s ease;
+    }
+    .card-hover:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.1), 0 8px 10px -6px rgba(0, 0, 0, 0.05);
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+  <!-- Toast / Notificación flotante -->
+  <div id="toastContainer" class="fixed bottom-5 right-5 z-50 flex flex-col gap-2 pointer-events-none"></div>
+
+  <!-- Barra Superior (Navbar) -->
+  <header class="bg-white border-b border-slate-200 sticky top-0 z-30">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
+      <div class="flex items-center gap-3">
+        <div class="w-10 h-10 rounded-xl bg-slate-900 text-white flex items-center justify-center shadow-sm">
+          <i class="fa-solid fa-credit-card text-lg text-emerald-400"></i>
+        </div>
+        <div>
+          <h1 class="text-lg font-bold tracking-tight text-slate-900 leading-tight">FinanzasMX <span class="text-xs font-semibold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 ml-1">4 Tarjetas</span></h1>
+          <p class="text-xs text-slate-500 hidden sm:block">Control inteligente de cortes, fechas límite, MSI y domiciliaciones</p>
+        </div>
+      </div>
+
+      <!-- Controles globales -->
+      <div class="flex items-center gap-2 flex-wrap justify-end">
+        <!-- Botón Estado / Configuración Supabase -->
+        <button onclick="openSupabaseModal()" id="supabaseStatusBtn" class="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 transition cursor-pointer" title="Conectar con base de datos Supabase">
+          <span id="supabaseStatusDot" class="w-2 h-2 rounded-full bg-slate-400"></span>
+          <i class="fa-solid fa-cloud"></i>
+          <span id="supabaseStatusText" class="hidden md:inline">Modo Local</span>
+        </button>
+
+        <button onclick="openConfigModal()" class="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 transition cursor-pointer" title="Configurar días de corte y pago">
+          <i class="fa-solid fa-sliders"></i>
+          <span class="hidden md:inline">Configurar Cortes</span>
+        </button>
+
+        <div class="relative inline-block">
+          <button onclick="toggleBackupMenu()" class="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 transition cursor-pointer">
+            <i class="fa-solid fa-database"></i>
+            <span class="hidden sm:inline">Respaldo</span>
+            <i class="fa-solid fa-chevron-down text-[10px]"></i>
+          </button>
+          <div id="backupMenu" class="hidden absolute right-0 mt-2 w-56 bg-white rounded-2xl shadow-xl border border-slate-200 py-2 z-40">
+            <button onclick="exportCSV()" class="w-full text-left px-4 py-2.5 text-xs font-medium text-slate-700 hover:bg-slate-50 flex items-center gap-2">
+              <i class="fa-solid fa-file-excel text-emerald-600 w-4"></i> Exportar tabla a CSV (Excel)
+            </button>
+            <label class="w-full text-left px-4 py-2.5 text-xs font-medium text-slate-700 hover:bg-slate-50 flex items-center gap-2 cursor-pointer">
+              <i class="fa-solid fa-file-import text-teal-600 w-4"></i> Importar Excel (.xlsx / .csv)
+              <input type="file" id="importExcelInput" accept=".xlsx,.xls,.csv" class="hidden" onchange="importExcelFile(event)" />
+            </label>
+            <button onclick="exportJSON()" class="w-full text-left px-4 py-2.5 text-xs font-medium text-slate-700 hover:bg-slate-50 flex items-center gap-2">
+              <i class="fa-solid fa-download text-blue-600 w-4"></i> Descargar respaldo JSON
+            </button>
+            <label class="w-full text-left px-4 py-2.5 text-xs font-medium text-slate-700 hover:bg-slate-50 flex items-center gap-2 cursor-pointer">
+              <i class="fa-solid fa-upload text-indigo-600 w-4"></i> Importar respaldo JSON
+              <input type="file" id="importJsonInput" accept=".json" class="hidden" onchange="importJSON(event)" />
+            </label>
+            <div class="border-t border-slate-100 my-1"></div>
+            <button onclick="restoreExcelSampleData()" class="w-full text-left px-4 py-2.5 text-xs font-medium text-amber-700 hover:bg-amber-50 flex items-center gap-2">
+              <i class="fa-solid fa-rotate-left w-4"></i> Cargar datos de Excel (20 movs)
+            </button>
+            <button onclick="askClearDemoData()" class="w-full text-left px-4 py-2.5 text-xs font-semibold text-rose-600 hover:bg-rose-50 flex items-center gap-2">
+              <i class="fa-solid fa-broom w-4"></i> Limpiar todos los datos
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <!-- Contenido Principal -->
+  <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+
+    <!-- Banner informativo si hay datos precargados del Excel -->
+    <div id="demoBanner" class="bg-emerald-50 border border-emerald-200 rounded-2xl p-3.5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+      <div class="flex items-center gap-2.5 text-xs sm:text-sm text-emerald-950">
+        <i class="fa-solid fa-file-excel text-emerald-600 text-base"></i>
+        <span><strong>Datos de "Movimientos TDC.xlsx" actualizados:</strong> Regla de corte en madrugada aplicada (compras el mismo día de corte pasan al siguiente ciclo).</span>
+      </div>
+      <div class="flex items-center gap-2 shrink-0">
+        <button onclick="switchTab('mama')" class="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold rounded-xl transition cursor-pointer">
+          Ver Compras para Mamá
+        </button>
+        <button onclick="askClearDemoData()" class="px-3 py-1.5 bg-white hover:bg-slate-100 border border-emerald-300 text-emerald-900 text-xs font-semibold rounded-xl transition cursor-pointer">
+          Limpiar todo
+        </button>
+      </div>
+    </div>
+
+    <!-- SECCIÓN 1: Dashboard de las 4 Tarjetas -->
+    <section aria-label="Resumen de Tarjetas de Crédito">
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3">
+        <div>
+          <h2 class="text-base font-bold text-slate-800">Resumen por Tarjeta — Ciclo Actual</h2>
+          <p class="text-xs text-slate-500">Haz clic en una tarjeta para filtrar sus movimientos o ajusta su fecha límite de pago si cae en día inhábil.</p>
+        </div>
+        <div class="flex items-center gap-2 text-xs">
+          <span class="text-slate-500">Fecha de referencia:</span>
+          <input type="date" id="referenceDateInput" onchange="onReferenceDateChange()" class="px-2.5 py-1.5 bg-white border border-slate-300 rounded-xl font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-slate-900" />
+          <button onclick="resetReferenceDate()" class="px-2.5 py-1.5 bg-slate-200 hover:bg-slate-300 text-slate-700 font-semibold rounded-xl transition cursor-pointer" title="Volver a hoy">Hoy</button>
+        </div>
+      </div>
+
+      <!-- Grid de 4 Tarjetas -->
+      <div id="cardsGrid" class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+        <!-- Se renderiza dinámicamente vía JS -->
+      </div>
+    </section>
+
+    <!-- SECCIÓN 2: Formulario Rápido de Registro + Vista Previa de Corte -->
+    <section class="bg-white rounded-2xl border border-slate-200 shadow-sm p-5">
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4 pb-3 border-b border-slate-100">
+        <div class="flex items-center gap-2.5">
+          <div class="w-8 h-8 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center">
+            <i class="fa-solid fa-plus text-sm"></i>
+          </div>
+          <div>
+            <h2 id="formTitle" class="text-base font-bold text-slate-900">Registrar Nuevo Movimiento</h2>
+            <p class="text-xs text-slate-500">El sistema asignará automáticamente el periodo de corte según la fecha de compra.</p>
+          </div>
+        </div>
+        <!-- Indicador en vivo de a qué corte caerá -->
+        <div id="liveCycleBadge" class="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-100 text-slate-700 text-xs font-medium">
+          <i class="fa-regular fa-calendar-check text-indigo-600"></i>
+          <span>Selecciona tarjeta y fecha...</span>
+        </div>
+      </div>
+
+      <form id="expenseForm" onsubmit="handleSaveExpense(event)" class="space-y-4">
+        <input type="hidden" id="editExpenseId" value="" />
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-4">
+          <!-- Tarjeta -->
+          <div class="lg:col-span-3">
+            <label class="block text-xs font-semibold text-slate-700 mb-1">Tarjeta de Crédito</label>
+            <select id="inputCard" onchange="updateLiveCyclePreview()" required class="w-full px-3 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm font-medium text-slate-800 focus:bg-white focus:outline-none focus:ring-2 focus:ring-slate-900">
+              <!-- Opciones cargadas por JS -->
+            </select>
+          </div>
+
+          <!-- Fecha -->
+          <div class="lg:col-span-2">
+            <label class="block text-xs font-semibold text-slate-700 mb-1">Fecha de Compra</label>
+            <input type="date" id="inputDate" onchange="updateLiveCyclePreview()" required class="w-full px-3 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm font-medium text-slate-800 focus:bg-white focus:outline-none focus:ring-2 focus:ring-slate-900" />
+          </div>
+
+          <!-- Concepto -->
+          <div class="lg:col-span-4">
+            <label class="block text-xs font-semibold text-slate-700 mb-1">Concepto / Comercio</label>
+            <input type="text" id="inputConcept" placeholder="Ej. Biomega USANA, Coppel, Telmex..." required class="w-full px-3 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm font-medium text-slate-800 focus:bg-white focus:outline-none focus:ring-2 focus:ring-slate-900" />
+          </div>
+
+          <!-- Importe -->
+          <div class="lg:col-span-3">
+            <label class="block text-xs font-semibold text-slate-700 mb-1">Importe Total ($ MXN)</label>
+            <div class="relative">
+              <span class="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 font-bold text-sm">$</span>
+              <input type="number" id="inputAmount" step="0.01" min="0.01" placeholder="0.00" oninput="updateMsiCalculation()" required class="w-full pl-7 pr-3 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm font-bold text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-slate-900" />
+            </div>
+          </div>
+        </div>
+
+        <!-- Segunda fila: Modalidad, Color estilo Excel y Botón -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-4 items-end">
+          <!-- Tipo de compra -->
+          <div class="lg:col-span-3">
+            <label class="block text-xs font-semibold text-slate-700 mb-1">Modalidad de Pago</label>
+            <select id="inputType" onchange="toggleTypeOptions()" class="w-full px-3 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm font-medium text-slate-800 focus:bg-white focus:outline-none focus:ring-2 focus:ring-slate-900">
+              <option value="contado">Contado (1 solo pago)</option>
+              <option value="msi">Meses Sin Intereses (MSI)</option>
+              <option value="domiciliado">Pago Domiciliado (Recurrente)</option>
+            </select>
+          </div>
+
+          <!-- Opciones dinámicas MSI -->
+          <div id="msiOptionsBox" class="hidden lg:col-span-4 grid grid-cols-2 gap-2 bg-indigo-50/70 p-2 rounded-xl border border-indigo-100">
+            <div>
+              <label class="block text-[11px] font-semibold text-indigo-900 mb-0.5">Plazo (Meses)</label>
+              <select id="inputMsiMonths" onchange="updateMsiCalculation()" class="w-full px-2 py-1.5 bg-white border border-indigo-200 rounded-lg text-xs font-bold text-indigo-950">
+                <option value="3">3 MSI</option>
+                <option value="6" selected>6 MSI</option>
+                <option value="9">9 MSI</option>
+                <option value="12">12 MSI</option>
+                <option value="18">18 MSI</option>
+                <option value="24">24 MSI</option>
+              </select>
+            </div>
+            <div>
+              <label class="block text-[11px] font-semibold text-indigo-900 mb-0.5">Mensualidad Actual</label>
+              <div class="flex items-center gap-1">
+                <input type="number" id="inputMsiCurrent" min="1" max="24" value="1" class="w-14 px-2 py-1.5 bg-white border border-indigo-200 rounded-lg text-xs font-bold text-center text-indigo-950" title="Número de mensualidad en este corte" />
+                <span id="msiMonthlyPreview" class="text-[11px] font-bold text-indigo-700 truncate">$0.00/m</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Opciones dinámicas Domiciliado -->
+          <div id="domiciliadoOptionsBox" class="hidden lg:col-span-4 bg-sky-50/80 p-2 rounded-xl border border-sky-200 flex items-center justify-between gap-2">
+            <div class="text-xs text-sky-900">
+              <span class="font-bold block"><i class="fa-solid fa-rotate mr-1"></i>Cargo Automático Mensual</span>
+              <span class="text-[11px] text-sky-700">Se guardará también en tu lista de domiciliaciones activas.</span>
+            </div>
+          </div>
+
+          <!-- Espaciador cuando es contado -->
+          <div id="contadoSpacerBox" class="hidden lg:block lg:col-span-4">
+            <div class="px-3 py-2.5 rounded-xl bg-slate-50 border border-slate-200/70 text-xs text-slate-500 flex items-center gap-2">
+              <i class="fa-solid fa-circle-info text-slate-400"></i>
+              <span>Se cargará íntegro al corte correspondiente.</span>
+            </div>
+          </div>
+
+          <!-- Casilla Especial: Compra para Mamá -->
+          <div class="lg:col-span-2">
+            <label class="block text-xs font-semibold text-slate-700 mb-1">Titular del Gasto</label>
+            <label class="cursor-pointer select-none flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl border border-slate-300 bg-slate-50 hover:bg-amber-50/60 has-[:checked]:bg-amber-100 has-[:checked]:border-amber-500 has-[:checked]:text-amber-950 text-slate-700 text-xs font-bold transition">
+              <input type="checkbox" id="inputForMom" class="w-4 h-4 accent-amber-600 rounded cursor-pointer" />
+              <i class="fa-solid fa-heart text-amber-600"></i>
+              <span>Para Mamá</span>
+            </label>
+          </div>
+
+          <!-- Botones Guardar / Cancelar edición -->
+          <div class="lg:col-span-3 flex items-center gap-2">
+            <button type="submit" id="submitExpenseBtn" class="w-full py-2.5 px-4 bg-slate-900 hover:bg-slate-800 text-white font-semibold text-sm rounded-xl shadow-sm transition flex items-center justify-center gap-2 cursor-pointer">
+              <i class="fa-solid fa-check"></i>
+              <span>Agregar Gasto</span>
+            </button>
+            <button type="button" id="cancelEditBtn" onclick="cancelEditExpense()" class="hidden py-2.5 px-3 bg-slate-200 hover:bg-slate-300 text-slate-700 font-semibold text-sm rounded-xl transition cursor-pointer" title="Cancelar edición">
+              <i class="fa-solid fa-xmark"></i>
+            </button>
+          </div>
+        </div>
+      </form>
+    </section>
+
+    <!-- SECCIÓN 3: Pestañas (Tabla General | Compras para Mamá | Pagos Domiciliados y MSI Activos) -->
+    <section class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+      <!-- Navegación de Pestañas -->
+      <div class="border-b border-slate-200 bg-slate-50/70 px-4 pt-3 flex flex-wrap items-center justify-between gap-3">
+        <div class="flex items-center gap-1.5 sm:gap-2 overflow-x-auto">
+          <button id="tabBtnMovimientos" onclick="switchTab('movimientos')" class="px-3.5 sm:px-4 py-2.5 text-xs sm:text-sm font-bold rounded-t-xl border-b-2 border-slate-900 bg-white text-slate-900 flex items-center gap-2 whitespace-nowrap cursor-pointer">
+            <i class="fa-solid fa-table-list"></i>
+            <span>Movimientos y Cortes</span>
+            <span id="badgeMovCount" class="px-2 py-0.5 text-[11px] rounded-full bg-slate-900 text-white">0</span>
+          </button>
+          <button id="tabBtnMama" onclick="switchTab('mama')" class="px-3.5 sm:px-4 py-2.5 text-xs sm:text-sm font-semibold rounded-t-xl border-b-2 border-transparent text-slate-600 hover:text-amber-800 flex items-center gap-2 whitespace-nowrap cursor-pointer">
+            <i class="fa-solid fa-heart text-amber-600"></i>
+            <span>Compras para Mamá</span>
+            <span id="badgeMomCount" class="px-2 py-0.5 text-[11px] rounded-full bg-amber-100 text-amber-900 font-bold">0</span>
+          </button>
+          <button id="tabBtnRecurrentes" onclick="switchTab('recurrentes')" class="px-3.5 sm:px-4 py-2.5 text-xs sm:text-sm font-semibold rounded-t-xl border-b-2 border-transparent text-slate-600 hover:text-slate-900 flex items-center gap-2 whitespace-nowrap cursor-pointer">
+            <i class="fa-solid fa-rotate"></i>
+            <span>Domiciliados y MSI Activos</span>
+            <span id="badgeRecCount" class="px-2 py-0.5 text-[11px] rounded-full bg-slate-200 text-slate-700">0</span>
+          </button>
+        </div>
+
+        <!-- Total Rápido Filtrado -->
+        <div class="pb-2 sm:pb-0 flex items-center gap-2 text-xs">
+          <span class="text-slate-500 font-medium">Suma vista actual:</span>
+          <span id="topFilteredSum" class="text-base font-extrabold text-slate-900 bg-emerald-50 border border-emerald-200 px-3 py-1 rounded-xl">$0.00</span>
+        </div>
+      </div>
+
+      <!-- CONTENIDO PESTAÑA 1: TABLA DE MOVIMIENTOS -->
+      <div id="tabContentMovimientos" class="p-4 sm:p-5 space-y-4">
+        <!-- Barra de Filtros -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3">
+          <!-- Filtro por Tarjeta -->
+          <div class="lg:col-span-3">
+            <label class="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">Filtrar Tarjeta</label>
+            <select id="filterCard" onchange="renderMovementsTable()" class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-slate-900">
+              <option value="all">Todas las tarjetas (4)</option>
+            </select>
+          </div>
+
+          <!-- Filtro por Periodo de Corte -->
+          <div class="lg:col-span-3">
+            <label class="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">Periodo de Corte</label>
+            <select id="filterCycle" onchange="renderMovementsTable()" class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-slate-900">
+              <option value="current">Corte actual (en curso)</option>
+              <option value="next">Próximo corte (siguiente ciclo)</option>
+              <option value="previous">Corte anterior (por pagar / pasado)</option>
+              <option value="all">Todos los movimientos</option>
+            </select>
+          </div>
+
+          <!-- Filtro por Titular (Todos / Solo Míos / Solo Mamá) -->
+          <div class="lg:col-span-2">
+            <label class="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">Titular</label>
+            <select id="filterOwner" onchange="renderMovementsTable()" class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-slate-900">
+              <option value="all">Todos (Míos + Mamá)</option>
+              <option value="mine">Solo Míos</option>
+              <option value="mom">Solo Mamá</option>
+            </select>
+          </div>
+
+          <!-- Filtro por Modalidad -->
+          <div class="lg:col-span-2">
+            <label class="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">Modalidad</label>
+            <select id="filterType" onchange="renderMovementsTable()" class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-slate-900">
+              <option value="all">Todas</option>
+              <option value="contado">Contado</option>
+              <option value="msi">MSI</option>
+              <option value="domiciliado">Domiciliado</option>
+            </select>
+          </div>
+
+          <!-- Buscador por Concepto -->
+          <div class="lg:col-span-2">
+            <label class="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">Buscar</label>
+            <div class="relative">
+              <i class="fa-solid fa-magnifying-glass absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-xs"></i>
+              <input type="text" id="filterSearch" oninput="renderMovementsTable()" placeholder="Concepto..." class="w-full pl-8 pr-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-medium text-slate-800 focus:bg-white focus:outline-none focus:ring-2 focus:ring-slate-900" />
+            </div>
+          </div>
+        </div>
+
+        <!-- Tabla Responsiva Limpia y Minimalista (Sin colores de relleno en celdas) -->
+        <div class="overflow-x-auto rounded-xl border border-slate-300">
+          <table class="w-full border-collapse text-left">
+            <thead>
+              <tr class="bg-slate-100 border-b-2 border-slate-300 text-slate-900 text-xs font-extrabold uppercase tracking-wider">
+                <th class="py-3 px-3 border-r border-slate-200 whitespace-nowrap">FECHA</th>
+                <th class="py-3 px-3 border-r border-slate-200 whitespace-nowrap">TARJETA</th>
+                <th class="py-3 px-4 border-r border-slate-200">CONCEPTO</th>
+                <th class="py-3 px-3 border-r border-slate-200 whitespace-nowrap">MODALIDAD</th>
+                <th class="py-3 px-3 border-r border-slate-200 whitespace-nowrap text-center">FECHA DE CORTE</th>
+                <th class="py-3 px-3 border-r border-slate-200 whitespace-nowrap text-center">FECHA PAGO</th>
+                <th class="py-3 px-4 border-r border-slate-200 text-right whitespace-nowrap">IMPORTE</th>
+                <th class="py-3 px-3 text-center whitespace-nowrap">ACCIONES</th>
+              </tr>
+            </thead>
+            <tbody id="movementsTableBody" class="divide-y divide-slate-200 text-xs sm:text-sm bg-white">
+              <!-- Filas generadas por JS -->
+            </tbody>
+            <tfoot class="bg-slate-900 text-white font-bold text-xs sm:text-sm">
+              <tr>
+                <td colspan="6" class="py-3 px-4 text-right uppercase tracking-wider">Total de movimientos mostrados:</td>
+                <td id="tableFooterTotal" class="py-3 px-4 text-right font-extrabold text-base text-emerald-400 whitespace-nowrap">$0.00</td>
+                <td class="py-3 px-3"></td>
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+      </div>
+
+      <!-- CONTENIDO PESTAÑA 2: APARTADO ESPECIAL COMPRAS PARA MAMÁ -->
+      <div id="tabContentMama" class="hidden p-4 sm:p-5 space-y-5">
+        <!-- Encabezado y botón rápido -->
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-200">
+          <div>
+            <h3 class="text-base font-extrabold text-slate-900 flex items-center gap-2">
+              <span class="w-7 h-7 rounded-lg bg-amber-100 text-amber-700 flex items-center justify-center">
+                <i class="fa-solid fa-heart text-xs"></i>
+              </span>
+              Control de Compras para Mamá
+            </h3>
+            <p class="text-xs text-slate-500 mt-0.5">
+              Seguimiento separado de los cargos realizados para tu mamá, mensualidades MSI vigentes y control de reembolsos.
+            </p>
+          </div>
+          <button onclick="openNewMomExpenseForm()" class="px-4 py-2.5 bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold rounded-xl shadow-sm transition flex items-center gap-2 self-start sm:self-auto cursor-pointer">
+            <i class="fa-solid fa-plus"></i>
+            <span>+ Registrar compra para Mamá</span>
+          </button>
+        </div>
+
+        <!-- Tarjetas Resumen de Mamá -->
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div class="p-4 rounded-2xl border border-amber-200 bg-amber-50/60">
+            <span class="text-[11px] font-bold uppercase tracking-wider text-amber-800 block">A cobrar este corte (Pendiente)</span>
+            <div id="momCurrentCycleDue" class="text-2xl font-extrabold text-slate-900 mt-1">$0.00</div>
+            <span class="text-[11px] text-slate-600 mt-1 block">Contado del ciclo + mensualidades MSI actuales</span>
+          </div>
+
+          <div class="p-4 rounded-2xl border border-slate-200 bg-slate-50">
+            <span class="text-[11px] font-bold uppercase tracking-wider text-slate-600 block">Saldo pendiente en MSI</span>
+            <div id="momMsiRemaining" class="text-2xl font-extrabold text-indigo-700 mt-1">$0.00</div>
+            <span class="text-[11px] text-slate-500 mt-1 block">Mensualidades futuras por liquidar</span>
+          </div>
+
+          <div class="p-4 rounded-2xl border border-slate-200 bg-white">
+            <span class="text-[11px] font-bold uppercase tracking-wider text-slate-600 block">Total histórico compras Mamá</span>
+            <div id="momTotalHistorical" class="text-2xl font-extrabold text-slate-900 mt-1">$0.00</div>
+            <span id="momReimbursedSummary" class="text-[11px] text-emerald-700 font-semibold mt-1 block">Reembolsado: $0.00</span>
+          </div>
+        </div>
+
+        <!-- Desglose detallado de compras para Mamá -->
+        <div class="space-y-3">
+          <div class="flex items-center justify-between">
+            <h4 class="text-xs font-bold uppercase tracking-wider text-slate-500">Detalle de compras registradas para Mamá</h4>
+            <span class="text-[11px] text-slate-500">Marca cada compra como pagada conforme te reembolse</span>
+          </div>
+          <div id="momExpensesList" class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <!-- Renderizado por JS -->
+          </div>
+        </div>
+      </div>
+
+      <!-- CONTENIDO PESTAÑA 3: DOMICILIADOS Y MSI ACTIVOS -->
+      <div id="tabContentRecurrentes" class="hidden p-4 sm:p-5 space-y-6">
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <!-- Columna Izquierda: Pagos Domiciliados -->
+          <div class="space-y-3">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2 border-b border-slate-200">
+              <div>
+                <h3 class="text-sm font-bold text-slate-900 flex items-center gap-2">
+                  <i class="fa-solid fa-rotate text-sky-600"></i> Pagos Domiciliados Mensuales
+                </h3>
+                <p class="text-xs text-slate-500">Cargos recurrentes (telefonía, internet, agua, suscripciones).</p>
+              </div>
+              <button onclick="applyAllDomiciliadosForCurrentCycle()" class="px-3 py-1.5 bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold rounded-xl shadow-sm transition flex items-center gap-1.5 cursor-pointer self-start sm:self-auto">
+                <i class="fa-solid fa-bolt"></i> Cargar pendientes al corte actual
+              </button>
+            </div>
+
+            <!-- Formulario rápido para agregar domiciliado -->
+            <form onsubmit="handleAddDomiciliadoTemplate(event)" class="bg-slate-50 p-3 rounded-xl border border-slate-200 grid grid-cols-1 sm:grid-cols-12 gap-2 items-end">
+              <div class="sm:col-span-4">
+                <label class="block text-[11px] font-semibold text-slate-600 mb-0.5">Tarjeta</label>
+                <select id="domCardSelect" class="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-semibold"></select>
+              </div>
+              <div class="sm:col-span-4">
+                <label class="block text-[11px] font-semibold text-slate-600 mb-0.5">Servicio / Concepto</label>
+                <input type="text" id="domConceptInput" placeholder="Ej. TELMEX, NETFLIX" required class="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg text-xs uppercase" />
+              </div>
+              <div class="sm:col-span-2">
+                <label class="block text-[11px] font-semibold text-slate-600 mb-0.5">Día cargo</label>
+                <input type="number" id="domDayInput" min="1" max="31" value="18" required class="w-full px-2 py-1.5 bg-white border border-slate-300 rounded-lg text-xs text-center font-bold" />
+              </div>
+              <div class="sm:col-span-2">
+                <label class="block text-[11px] font-semibold text-slate-600 mb-0.5">Monto</label>
+                <input type="number" id="domAmountInput" step="0.01" min="1" placeholder="$" required class="w-full px-2 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-bold" />
+              </div>
+              <div class="sm:col-span-12 flex justify-end mt-1">
+                <button type="submit" class="px-3 py-1.5 bg-slate-800 hover:bg-slate-900 text-white text-xs font-semibold rounded-lg transition cursor-pointer">
+                  + Guardar Domiciliado
+                </button>
+              </div>
+            </form>
+
+            <!-- Lista de Domiciliados -->
+            <div id="domiciliadosList" class="space-y-2.5">
+              <!-- Renderizado por JS -->
+            </div>
+          </div>
+
+          <!-- Columna Derecha: Compras a Meses Sin Intereses (MSI) -->
+          <div class="space-y-3">
+            <div class="flex items-center justify-between pb-2 border-b border-slate-200">
+              <div>
+                <h3 class="text-sm font-bold text-slate-900 flex items-center gap-2">
+                  <i class="fa-solid fa-layer-group text-indigo-600"></i> Planes a Meses Sin Intereses (MSI)
+                </h3>
+                <p class="text-xs text-slate-500">Seguimiento de mensualidades pagadas y saldo total por liquidar.</p>
+              </div>
+              <span id="totalMsiDebtBadge" class="px-2.5 py-1 rounded-xl bg-indigo-50 text-indigo-800 border border-indigo-200 text-xs font-bold">
+                Saldo MSI: $0.00
+              </span>
+            </div>
+
+            <div id="msiActiveList" class="space-y-3">
+              <!-- Renderizado por JS -->
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- MODAL 1: Configuración de Tarjetas (Días de Corte y Reglas de Pago) -->
+  <div id="configModal" class="hidden fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-2xl w-full shadow-2xl border border-slate-200 overflow-hidden">
+      <div class="px-5 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50">
+        <div>
+          <h3 class="text-base font-bold text-slate-900">Configuración de Fechas de Corte y Pago</h3>
+          <p class="text-xs text-slate-500">Personaliza el día de corte mensual y los días naturales para fecha límite (+20 por defecto).</p>
+        </div>
+        <button onclick="closeConfigModal()" class="w-8 h-8 rounded-xl hover:bg-slate-200 flex items-center justify-center text-slate-500 cursor-pointer">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+      <div id="configCardsForm" class="p-5 space-y-4 max-h-[70vh] overflow-y-auto">
+        <!-- Generado dinámicamente por JS -->
+      </div>
+      <div class="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex justify-end gap-2">
+        <button onclick="closeConfigModal()" class="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-200 rounded-xl transition cursor-pointer">Cancelar</button>
+        <button onclick="saveCardsConfig()" class="px-4 py-2 text-xs font-semibold bg-slate-900 hover:bg-slate-800 text-white rounded-xl transition cursor-pointer">Guardar Cambios</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL 2: Ajuste Manual de Fecha Límite de Pago para un Corte Específico -->
+  <div id="dueDateModal" class="hidden fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-md w-full shadow-2xl border border-slate-200 overflow-hidden">
+      <div class="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
+        <h3 class="text-sm font-bold text-slate-900">Ajustar Fecha Límite de Pago</h3>
+        <button onclick="closeDueDateModal()" class="text-slate-400 hover:text-slate-700 cursor-pointer"><i class="fa-solid fa-xmark"></i></button>
+      </div>
+      <div class="p-5 space-y-3">
+        <p id="dueDateModalDesc" class="text-xs text-slate-600 leading-relaxed"></p>
+        <input type="hidden" id="overrideCardId" />
+        <input type="hidden" id="overrideCycleKey" />
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1">Fecha límite exacta del estado de cuenta:</label>
+          <input type="date" id="overrideDueDateInput" class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm font-semibold text-slate-900" />
+        </div>
+        <div class="flex flex-wrap gap-1.5 pt-1">
+          <button type="button" onclick="shiftOverrideDays(1)" class="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 rounded-lg text-xs font-semibold text-slate-700 cursor-pointer">+1 día (inhábil)</button>
+          <button type="button" onclick="shiftOverrideDays(2)" class="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 rounded-lg text-xs font-semibold text-slate-700 cursor-pointer">+2 días (fin de semana)</button>
+          <button type="button" onclick="resetOverrideDueDate()" class="px-2.5 py-1 bg-rose-50 hover:bg-rose-100 rounded-lg text-xs font-semibold text-rose-700 cursor-pointer">Restaurar +20 días</button>
+        </div>
+      </div>
+      <div class="px-5 py-3 bg-slate-50 border-t border-slate-200 flex justify-end gap-2">
+        <button onclick="closeDueDateModal()" class="px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-200 rounded-xl cursor-pointer">Cancelar</button>
+        <button onclick="saveDueDateOverride()" class="px-4 py-1.5 text-xs font-semibold bg-slate-900 text-white rounded-xl hover:bg-slate-800 cursor-pointer">Aplicar Fecha</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL 3: Confirmación de limpieza (sin usar window.confirm) -->
+  <div id="confirmClearModal" class="hidden fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-sm w-full shadow-2xl border border-slate-200 p-5 space-y-4">
+      <div class="flex items-center gap-3 text-rose-600">
+        <div class="w-10 h-10 rounded-full bg-rose-100 flex items-center justify-center shrink-0">
+          <i class="fa-solid fa-triangle-exclamation"></i>
+        </div>
+        <h3 class="text-base font-bold text-slate-900">¿Borrar todos los registros?</h3>
+      </div>
+      <p class="text-xs text-slate-600 leading-relaxed">
+        Se eliminarán todos los movimientos y cargos domiciliados precargados para que puedas comenzar con tus propios datos en limpio. Tus 4 tarjetas conservarán sus días de corte configurados.
+      </p>
+      <div class="flex justify-end gap-2 pt-2">
+        <button onclick="closeConfirmClearModal()" class="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-xl cursor-pointer">Cancelar</button>
+        <button onclick="confirmClearAllData()" class="px-4 py-2 text-xs font-semibold bg-rose-600 hover:bg-rose-700 text-white rounded-xl cursor-pointer">Sí, dejar en limpio</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL 4: Conexión y Script SQL de Supabase (PostgreSQL) -->
+  <div id="supabaseModal" class="hidden fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-2xl w-full shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[90vh]">
+      <div class="px-5 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50">
+        <div class="flex items-center gap-2.5">
+          <div class="w-8 h-8 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center">
+            <i class="fa-solid fa-database text-sm"></i>
+          </div>
+          <div>
+            <h3 class="text-base font-bold text-slate-900">Conectar con Supabase (PostgreSQL Gratis)</h3>
+            <p class="text-xs text-slate-500">Sincroniza tus 4 tarjetas, movimientos, MSI, domiciliados y apartado de Mamá en la nube.</p>
+          </div>
+        </div>
+        <button onclick="closeSupabaseModal()" class="w-8 h-8 rounded-xl hover:bg-slate-200 flex items-center justify-center text-slate-500 cursor-pointer">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+
+      <div class="p-5 space-y-4 overflow-y-auto text-xs">
+        <!-- Paso 1: Script SQL -->
+        <div class="space-y-1.5">
+          <div class="flex items-center justify-between">
+            <span class="font-bold text-slate-800">Paso 1: Crea tus tablas en Supabase (SQL Editor)</span>
+            <button type="button" onclick="copySupabaseSQL()" class="px-2.5 py-1 bg-slate-800 hover:bg-slate-900 text-white rounded-lg font-semibold flex items-center gap-1.5 cursor-pointer">
+              <i class="fa-regular fa-copy"></i> Copiar Script SQL
+            </button>
+          </div>
+          <p class="text-slate-500">En tu proyecto de Supabase ve a <strong>SQL Editor &gt; New Query</strong>, pega este código y presiona <strong>Run</strong>:</p>
+          <textarea id="supabaseSqlCode" readonly rows="7" class="w-full p-3 bg-slate-900 text-emerald-300 font-mono text-[11px] rounded-xl border border-slate-700 focus:outline-none select-all">-- 1. Tabla de Tarjetas de Crédito
+CREATE TABLE IF NOT EXISTS public.tdc_tarjetas (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  bank TEXT NOT NULL,
+  cut_day INTEGER NOT NULL,
+  grace_days INTEGER NOT NULL DEFAULT 20,
+  gradient TEXT,
+  badge_bg TEXT
+);
+
+-- 2. Tabla de Movimientos (conservando FECHA, CONCEPTO, IMPORTE, TDC y extras)
+CREATE TABLE IF NOT EXISTS public.tdc_movimientos (
+  id TEXT PRIMARY KEY,
+  card_id TEXT NOT NULL REFERENCES public.tdc_tarjetas(id) ON DELETE CASCADE,
+  fecha DATE NOT NULL,
+  concepto TEXT NOT NULL,
+  importe NUMERIC(12,2) NOT NULL,
+  modalidad TEXT NOT NULL DEFAULT 'contado',
+  msi_months INTEGER NOT NULL DEFAULT 1,
+  msi_current INTEGER NOT NULL DEFAULT 1,
+  para_mama BOOLEAN NOT NULL DEFAULT FALSE,
+  pagado_mama BOOLEAN NOT NULL DEFAULT FALSE,
+  cycle_offset INTEGER NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- 3. Tabla de Pagos Domiciliados
+CREATE TABLE IF NOT EXISTS public.tdc_domiciliados (
+  id TEXT PRIMARY KEY,
+  card_id TEXT NOT NULL REFERENCES public.tdc_tarjetas(id) ON DELETE CASCADE,
+  concepto TEXT NOT NULL,
+  day_of_month INTEGER NOT NULL,
+  importe NUMERIC(12,2) NOT NULL,
+  active BOOLEAN NOT NULL DEFAULT TRUE
+);
+
+-- 4. Ajustes manuales de fecha límite de pago
+CREATE TABLE IF NOT EXISTS public.tdc_ajustes_pago (
+  override_key TEXT PRIMARY KEY,
+  due_date DATE NOT NULL
+);
+
+-- Habilitar acceso público directo para tu app personal
+ALTER TABLE public.tdc_tarjetas ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.tdc_movimientos ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.tdc_domiciliados ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.tdc_ajustes_pago ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY "Acceso total tarjetas" ON public.tdc_tarjetas FOR ALL USING (true) WITH CHECK (true);
+CREATE POLICY "Acceso total movimientos" ON public.tdc_movimientos FOR ALL USING (true) WITH CHECK (true);
+CREATE POLICY "Acceso total domiciliados" ON public.tdc_domiciliados FOR ALL USING (true) WITH CHECK (true);
+CREATE POLICY "Acceso total ajustes" ON public.tdc_ajustes_pago FOR ALL USING (true) WITH CHECK (true);</textarea>
+        </div>
+
+        <!-- Paso 2: Credenciales -->
+        <div class="space-y-3 pt-2 border-t border-slate-200">
+          <span class="font-bold text-slate-800 block">Paso 2: Pega tus credenciales (Project Settings &gt; API)</span>
+          <div>
+            <label class="block font-semibold text-slate-700 mb-1">Project URL</label>
+            <input type="url" id="sbUrlInput" placeholder="https://tu-proyecto.supabase.co" class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl font-mono text-xs text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-600" />
+          </div>
+          <div>
+            <label class="block font-semibold text-slate-700 mb-1">Anon / Public Key</label>
+            <input type="password" id="sbKeyInput" placeholder="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..." class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl font-mono text-xs text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-600" />
+          </div>
+        </div>
+      </div>
+
+      <div class="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2">
+        <button type="button" onclick="disconnectSupabase()" class="px-3 py-2 text-xs font-semibold text-rose-600 hover:bg-rose-50 rounded-xl transition cursor-pointer">
+          Desconectar (Usar solo local)
+        </button>
+        <div class="flex items-center gap-2">
+          <button type="button" onclick="pushLocalDataToSupabase()" id="btnPushLocalSb" class="hidden px-3 py-2 text-xs font-semibold bg-amber-100 hover:bg-amber-200 text-amber-900 rounded-xl transition cursor-pointer" title="Subir los datos que tienes actualmente en pantalla hacia Supabase">
+            <i class="fa-solid fa-cloud-arrow-up mr-1"></i> Subir datos locales a nube
+          </button>
+          <button type="button" onclick="connectAndSaveSupabase()" class="px-4 py-2 text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl transition cursor-pointer flex items-center gap-1.5">
+            <i class="fa-solid fa-plug"></i> Conectar y Sincronizar
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // =========================================================================
+    // CONFIGURACIÓN INICIAL Y ESTADO DE LA APLICACIÓN
+    // =========================================================================
+    const STORAGE_KEY = 'finanzasmx_cc_tracker_v3';
+    const SB_CONFIG_KEY = 'finanzasmx_supabase_cfg_v1';
+    let sbClient = null;
+    let isCloudConnected = false;
+
+    const DEFAULT_CARDS = [
+      {
+        id: 'santander',
+        name: 'Santander',
+        bank: 'Banco Santander',
+        cutDay: 12,
+        graceDays: 20,
+        gradient: 'from-rose-700 via-red-700 to-rose-900',
+        badgeBg: 'bg-rose-50 text-rose-800 border-rose-200'
+      },
+      {
+        id: 'oro_banamex',
+        name: 'Oro Banamex',
+        bank: 'Citibanamex',
+        cutDay: 6,
+        graceDays: 20,
+        gradient: 'from-amber-600 via-yellow-600 to-amber-800',
+        badgeBg: 'bg-amber-50 text-amber-900 border-amber-200'
+      },
+      {
+        id: 'joy_banamex',
+        name: 'Joy Banamex',
+        bank: 'Citibanamex',
+        cutDay: 13,
+        graceDays: 20,
+        gradient: 'from-indigo-600 via-violet-600 to-purple-800',
+        badgeBg: 'bg-indigo-50 text-indigo-800 border-indigo-200'
+      },
+      {
+        id: 'bbva_oro',
+        name: 'BBVA Oro',
+        bank: 'BBVA México',
+        cutDay: 22,
+        graceDays: 20,
+        gradient: 'from-sky-700 via-blue-800 to-slate-900',
+        badgeBg: 'bg-sky-50 text-sky-900 border-sky-200'
+      }
+    ];
+
+    const SAMPLE_DATA = {
+      isDemo: true,
+      cards: JSON.parse(JSON.stringify(DEFAULT_CARDS)),
+      dueDateOverrides: {},
+      domiciliados: [
+        { id: 'dom_1', cardId: 'santander', concept: 'Recarga Bait', dayOfMonth: 18, amount: 199.00, active: true },
+        { id: 'dom_2', cardId: 'santander', concept: 'Servicio Telmex', dayOfMonth: 18, amount: 389.00, active: true },
+        { id: 'dom_3', cardId: 'santander', concept: 'Servicio SAPAC', dayOfMonth: 18, amount: 292.00, active: true },
+        { id: 'dom_4', cardId: 'santander', concept: 'Pago Youtube', dayOfMonth: 8, amount: 159.00, active: true }
+      ],
+      expenses: [
+        // --- SANTANDER (Corte día 12) ---
+        { id: 'xlsx_1', cardId: 'santander', date: '2026-11-13', concept: 'Boleto Taylor Swift', amount: 448.50, type: 'contado', msiMonths: 1, msiCurrent: 1, forMom: false, momPaid: false },
+        { id: 'xlsx_2', cardId: 'santander', date: '2026-11-13', concept: 'Cena con Ami', amount: 398.00, type: 'contado', msiMonths: 1, msiCurrent: 1, forMom: false, momPaid: false },
+        { id: 'xlsx_3', cardId: 'santander', date: '2026-11-13', concept: 'Desayuno con Ami', amount: 381.00, type: 'contado', msiMonths: 1, msiCurrent: 1, forMom: false, momPaid: false },
+        { id: 'xlsx_4', cardId: 'santander', date: '2026-11-18', concept: 'Recarga Bait', amount: 199.00, type: 'domiciliado', msiMonths: 1, msiCurrent: 1, forMom: false, momPaid: false },
+        { id: 'xlsx_5', cardId: 'santander', date: '2026-11-18', concept: 'Servicio Telmex', amount: 389.00, type: 'domiciliado', msiMonths: 1, msiCurrent: 1, forMom: false, momPaid: false },
+        { id: 'xlsx_6', cardId: 'santander', date: '2026-11-18', concept: 'Servicio SAPAC', amount: 292.00, type: 'domiciliado', msiMonths: 1, msiCurrent: 1, forMom: false, momPaid: false },
+        { id: 'xlsx_7', cardId: 'santander', date: '2026-11-19', concept: 'Cinemex con Ami', amount: 166.00, type: 'contado', msiMonths: 1, msiCurrent: 1, forMom: false, momPaid: false },
+        { id: 'xlsx_8', cardId: 'santander', date: '2026-11-20', concept: 'Frappe Con Ami', amount: 110.00, type: 'contado', msiMonths: 1, msiCurrent: 1, forMom: false, momPaid: false },
+        { id: 'xlsx_9', cardId: 'santander', date: '2026-11-21', concept: 'COMIDA', amount: 250.00, type: 'contado', msiMonths: 1, msiCurrent: 1, forMom: false, momPaid: false },
+        { id: 'xlsx_10', cardId: 'santander', date: '2026-11-22', concept: 'Pechuga de pollo Mercado', amount: 99.75, type: 'contado', msiMonths: 1, msiCurrent: 1, forMom: false, momPaid: false },
+        { id: 'xlsx_11', cardId: 'santander', date: '2026-11-30', concept: 'Ropa Coppel', amount: 1297.00, type: 'contado', msiMonths: 1, msiCurrent: 1, forMom: false, momPaid: false },
+        { id: 'xlsx_12', cardId: 'santander', date: '2026-11-30', concept: 'Vitamina C y Bencidamina', amount: 143.25, type: 'contado', msiMonths: 1, msiCurrent: 1, forMom: false, momPaid: false },
+        { id: 'xlsx_13', cardId: 'santander', date: '2026-12-08', concept: 'Pago Youtube', amount: 159.00, type: 'domiciliado', msiMonths: 1, msiCurrent: 1, forMom: false, momPaid: false },
+
+        // --- BANAMEX ORO (Corte día 6) ---
+        { id: 'xlsx_14', cardId: 'oro_banamex', date: '2026-11-06', concept: 'Desayuno Enviado a Ami', amount: 252.62, type: 'contado', msiMonths: 1, msiCurrent: 1, forMom: false, momPaid: false },
+        { id: 'xlsx_15', cardId: 'oro_banamex', date: '2026-11-14', concept: 'Cloro-Hercotens', amount: 221.60, type: 'contado', msiMonths: 1, msiCurrent: 1, forMom: false, momPaid: false },
+        { id: 'xlsx_16', cardId: 'oro_banamex', date: '2026-11-20', concept: 'Desayuno Enviado a Ami', amount: 120.00, type: 'contado', msiMonths: 1, msiCurrent: 1, forMom: false, momPaid: false },
+        {
+          id: 'xlsx_17',
+          cardId: 'oro_banamex',
+          date: '2026-11-21',
+          concept: 'Desyauno mio',
+          amount: 81.00,
+          type: 'contado',
+          msiMonths: 1,
+          msiCurrent: 1,
+          forMom: false,
+          momPaid: false
+        },
+
+        // --- JOY BANAMEX (Corte día 13) ---
+        { id: 'xlsx_18', cardId: 'joy_banamex', date: '2026-11-23', concept: 'Servicio Predial', amount: 1043.00, type: 'contado', msiMonths: 1, msiCurrent: 1, forMom: false, momPaid: false },
+        { id: 'xlsx_19', cardId: 'joy_banamex', date: '2026-11-25', concept: 'Biomega USANA', amount: 1678.00, type: 'contado', msiMonths: 1, msiCurrent: 1, forMom: true, momPaid: false },
+        { id: 'xlsx_20', cardId: 'joy_banamex', date: '2026-11-29', concept: 'Mochila Samsonite 6 MSI', amount: 985.00, type: 'msi', msiMonths: 6, msiCurrent: 1, forMom: true, momPaid: false }
+      ]
+    };
+
+    let appState = {
+      isDemo: true,
+      cards: JSON.parse(JSON.stringify(DEFAULT_CARDS)),
+      dueDateOverrides: {},
+      domiciliados: [],
+      expenses: []
+    };
+
+    let referenceDateStr = '';
+
+    // =========================================================================
+    // PERSISTENCIA EN LOCALSTORAGE Y SINCRONIZACIÓN CON SUPABASE
+    // =========================================================================
+    function updateSupabaseUIStatus(connected, labelText) {
+      isCloudConnected = connected;
+      const btn = document.getElementById('supabaseStatusBtn');
+      const dot = document.getElementById('supabaseStatusDot');
+      const txt = document.getElementById('supabaseStatusText');
+      const pushBtn = document.getElementById('btnPushLocalSb');
+
+      if (connected) {
+        btn.className = 'inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 transition cursor-pointer';
+        dot.className = 'w-2 h-2 rounded-full bg-emerald-500 animate-pulse';
+        txt.textContent = labelText || 'Supabase Activo';
+        if (pushBtn) pushBtn.classList.remove('hidden');
+      } else {
+        btn.className = 'inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 transition cursor-pointer';
+        dot.className = 'w-2 h-2 rounded-full bg-slate-400';
+        txt.textContent = labelText || 'Modo Local';
+        if (pushBtn) pushBtn.classList.add('hidden');
+      }
+    }
+
+    function openSupabaseModal() {
+      try {
+        const savedCfg = JSON.parse(localStorage.getItem(SB_CONFIG_KEY) || '{}');
+        document.getElementById('sbUrlInput').value = savedCfg.url || '';
+        document.getElementById('sbKeyInput').value = savedCfg.anonKey || '';
+      } catch (e) {}
+      document.getElementById('supabaseModal').classList.remove('hidden');
+    }
+
+    function closeSupabaseModal() {
+      document.getElementById('supabaseModal').classList.add('hidden');
+    }
+
+    function copySupabaseSQL() {
+      const textarea = document.getElementById('supabaseSqlCode');
+      textarea.select();
+      document.execCommand('copy');
+      showToast('Script SQL copiado al portapapeles.');
+    }
+
+    async function initSupabaseFromSavedConfig() {
+      try {
+        const rawCfg = localStorage.getItem(SB_CONFIG_KEY);
+        if (!rawCfg) return false;
+        const cfg = JSON.parse(rawCfg);
+        if (!cfg.url || !cfg.anonKey || !window.supabase) return false;
+
+        sbClient = window.supabase.createClient(cfg.url, cfg.anonKey);
+        const loaded = await pullFromSupabase();
+        if (loaded) {
+          updateSupabaseUIStatus(true, 'Supabase Nube');
+          return true;
+        }
+      } catch (err) {
+        console.error('Error inicializando Supabase:', err);
+      }
+      updateSupabaseUIStatus(false, 'Modo Local');
+      return false;
+    }
+
+    async function connectAndSaveSupabase() {
+      const url = document.getElementById('sbUrlInput').value.trim();
+      const anonKey = document.getElementById('sbKeyInput').value.trim();
+
+      if (!url || !anonKey) {
+        showToast('Ingresa la URL y la Anon Key de tu proyecto Supabase.', 'error');
+        return;
+      }
+
+      try {
+        sbClient = window.supabase.createClient(url, anonKey);
+        // Probar conexión consultando la tabla tdc_tarjetas
+        const { data: cardsData, error } = await sbClient.from('tdc_tarjetas').select('*');
+        if (error) throw error;
+
+        localStorage.setItem(SB_CONFIG_KEY, JSON.stringify({ url, anonKey }));
+        updateSupabaseUIStatus(true, 'Supabase Nube');
+
+        // Si la base en Supabase está vacía, subir los datos actuales automáticamente
+        if (!cardsData || cardsData.length === 0) {
+          await pushLocalDataToSupabase(true);
+        } else {
+          await pullFromSupabase();
+        }
+
+        populateCardSelectors();
+        refreshAllViews();
+        closeSupabaseModal();
+        showToast('¡Conectado y sincronizado con Supabase!');
+      } catch (err) {
+        console.error(err);
+        showToast('Error al conectar: verifica las credenciales y haber ejecutado el Script SQL.', 'error');
+      }
+    }
+
+    function disconnectSupabase() {
+      localStorage.removeItem(SB_CONFIG_KEY);
+      sbClient = null;
+      updateSupabaseUIStatus(false, 'Modo Local');
+      closeSupabaseModal();
+      showToast('Desconectado de Supabase. Trabajando en modo local.', 'info');
+    }
+
+    async function pullFromSupabase() {
+      if (!sbClient) return false;
+      try {
+        const [resCards, resMovs, resDoms, resOverrides] = await Promise.all([
+          sbClient.from('tdc_tarjetas').select('*'),
+          sbClient.from('tdc_movimientos').select('*').order('fecha', { ascending: true }),
+          sbClient.from('tdc_domiciliados').select('*'),
+          sbClient.from('tdc_ajustes_pago').select('*')
+        ]);
+
+        if (resCards.error || resMovs.error) return false;
+
+        if (resCards.data && resCards.data.length > 0) {
+          appState.cards = resCards.data.map(r => ({
+            id: r.id,
+            name: r.name,
+            bank: r.bank,
+            cutDay: Number(r.cut_day),
+            graceDays: Number(r.grace_days),
+            gradient: r.gradient || 'from-slate-700 to-slate-900',
+            badgeBg: r.badge_bg || 'bg-slate-100 text-slate-800 border-slate-200'
+          }));
+        }
+
+        appState.expenses = (resMovs.data || []).map(r => ({
+          id: r.id,
+          cardId: r.card_id,
+          date: r.fecha,
+          concept: r.concepto,
+          amount: Number(r.importe),
+          type: r.modalidad || 'contado',
+          msiMonths: Number(r.msi_months) || 1,
+          msiCurrent: Number(r.msi_current) || 1,
+          forMom: Boolean(r.para_mama),
+          momPaid: Boolean(r.pagado_mama),
+          cycleOffset: Number(r.cycle_offset) || 0
+        }));
+
+        appState.domiciliados = (resDoms.data || []).map(r => ({
+          id: r.id,
+          cardId: r.card_id,
+          concept: r.concepto,
+          dayOfMonth: Number(r.day_of_month),
+          amount: Number(r.importe),
+          active: Boolean(r.active)
+        }));
+
+        const ovMap = {};
+        (resOverrides.data || []).forEach(r => {
+          ovMap[r.override_key] = r.due_date;
+        });
+        appState.dueDateOverrides = ovMap;
+        appState.isDemo = false;
+
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(appState));
+        return true;
+      } catch (err) {
+        console.error('Error leyendo de Supabase:', err);
+        return false;
+      }
+    }
+
+    async function pushLocalDataToSupabase(silent = false) {
+      if (!sbClient) return;
+      try {
+        // 1. Upsert Tarjetas
+        const cardsRows = appState.cards.map(c => ({
+          id: c.id,
+          name: c.name,
+          bank: c.bank,
+          cut_day: c.cutDay,
+          grace_days: c.graceDays,
+          gradient: c.gradient,
+          badge_bg: c.badgeBg
+        }));
+        await sbClient.from('tdc_tarjetas').upsert(cardsRows);
+
+        // 2. Sincronizar Movimientos (eliminar borrados y hacer upsert de actuales)
+        const { data: existingMovs } = await sbClient.from('tdc_movimientos').select('id');
+        const currentMovIds = new Set(appState.expenses.map(e => e.id));
+        const toDeleteMovs = (existingMovs || []).map(r => r.id).filter(id => !currentMovIds.has(id));
+        if (toDeleteMovs.length > 0) {
+          await sbClient.from('tdc_movimientos').delete().in('id', toDeleteMovs);
+        }
+        if (appState.expenses.length > 0) {
+          const movRows = appState.expenses.map(e => ({
+            id: e.id,
+            card_id: e.cardId,
+            fecha: e.date,
+            concepto: e.concept,
+            importe: e.amount,
+            modalidad: e.type || 'contado',
+            msi_months: e.msiMonths || 1,
+            msi_current: e.msiCurrent || 1,
+            para_mama: Boolean(e.forMom),
+            pagado_mama: Boolean(e.momPaid),
+            cycle_offset: e.cycleOffset || 0
+          }));
+          await sbClient.from('tdc_movimientos').upsert(movRows);
+        }
+
+        // 3. Sincronizar Domiciliados
+        const { data: existingDoms } = await sbClient.from('tdc_domiciliados').select('id');
+        const currentDomIds = new Set(appState.domiciliados.map(d => d.id));
+        const toDeleteDoms = (existingDoms || []).map(r => r.id).filter(id => !currentDomIds.has(id));
+        if (toDeleteDoms.length > 0) {
+          await sbClient.from('tdc_domiciliados').delete().in('id', toDeleteDoms);
+        }
+        if (appState.domiciliados.length > 0) {
+          const domRows = appState.domiciliados.map(d => ({
+            id: d.id,
+            card_id: d.cardId,
+            concepto: d.concept,
+            day_of_month: d.dayOfMonth,
+            importe: d.amount,
+            active: Boolean(d.active)
+          }));
+          await sbClient.from('tdc_domiciliados').upsert(domRows);
+        }
+
+        // 4. Sincronizar Ajustes de Fecha Límite
+        const ovKeys = Object.keys(appState.dueDateOverrides || {});
+        const { data: existingOvs } = await sbClient.from('tdc_ajustes_pago').select('override_key');
+        const toDeleteOvs = (existingOvs || []).map(r => r.override_key).filter(k => !ovKeys.includes(k));
+        if (toDeleteOvs.length > 0) {
+          await sbClient.from('tdc_ajustes_pago').delete().in('override_key', toDeleteOvs);
+        }
+        if (ovKeys.length > 0) {
+          const ovRows = ovKeys.map(k => ({
+            override_key: k,
+            due_date: appState.dueDateOverrides[k]
+          }));
+          await sbClient.from('tdc_ajustes_pago').upsert(ovRows);
+        }
+
+        if (!silent) showToast('Datos sincronizados correctamente con Supabase.');
+      } catch (err) {
+        console.error('Error sincronizando con Supabase:', err);
+        showToast('Error al sincronizar cambios con la nube.', 'error');
+      }
+    }
+
+    function loadState() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (raw) {
+          appState = JSON.parse(raw);
+          if (!appState.cards || appState.cards.length === 0) {
+            appState.cards = JSON.parse(JSON.stringify(DEFAULT_CARDS));
+          }
+          if (!appState.dueDateOverrides) appState.dueDateOverrides = {};
+          if (!appState.expenses) appState.expenses = [];
+          if (!appState.domiciliados) appState.domiciliados = [];
+        } else {
+          appState = JSON.parse(JSON.stringify(SAMPLE_DATA));
+          saveState();
+        }
+      } catch (err) {
+        console.error('Error cargando estado:', err);
+        appState = JSON.parse(JSON.stringify(SAMPLE_DATA));
+      }
+    }
+
+    function restoreExcelSampleData() {
+      appState = JSON.parse(JSON.stringify(SAMPLE_DATA));
+      saveState();
+      populateCardSelectors();
+      refreshAllViews();
+      toggleBackupMenu();
+      showToast('Los 20 movimientos de "Movimientos TDC.xlsx" fueron cargados.');
+    }
+
+    function saveState() {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(appState));
+        if (isCloudConnected && sbClient) {
+          pushLocalDataToSupabase(true);
+        }
+      } catch (err) {
+        showToast('No se pudo guardar en el navegador.', 'error');
+      }
+    }
+
+    // =========================================================================
+    // NOTIFICACIONES (TOAST)
+    // =========================================================================
+    function showToast(message, type = 'success') {
+      const container = document.getElementById('toastContainer');
+      const toast = document.createElement('div');
+      const colors = type === 'error'
+        ? 'bg-rose-600 text-white'
+        : type === 'info'
+          ? 'bg-slate-800 text-white'
+          : 'bg-emerald-600 text-white';
+
+      const icon = type === 'error'
+        ? 'fa-circle-exclamation'
+        : type === 'info'
+          ? 'fa-circle-info'
+          : 'fa-circle-check';
+
+      toast.className = `${colors} px-4 py-2.5 rounded-xl shadow-lg text-xs font-semibold flex items-center gap-2 pointer-events-auto transition-all duration-300 translate-y-2 opacity-0`;
+      toast.innerHTML = `<i class="fa-solid ${icon}"></i><span>${message}</span>`;
+      container.appendChild(toast);
+
+      requestAnimationFrame(() => {
+        toast.classList.remove('translate-y-2', 'opacity-0');
+      });
+
+      setTimeout(() => {
+        toast.classList.add('opacity-0', 'translate-y-2');
+        setTimeout(() => toast.remove(), 300);
+      }, 3000);
+    }
+
+    // =========================================================================
+    // RENDERIZADO DE LAS 4 TARJETAS DEL DASHBOARD
+    // =========================================================================
+    function renderCardsDashboard() {
+      const grid = document.getElementById('cardsGrid');
+      const selectedFilterCard = document.getElementById('filterCard').value;
+
+      grid.innerHTML = appState.cards.map(card => {
+        const cycle = getCardCycleInfo(card, referenceDateStr);
+
+        // Calcular acumulado del corte actual
+        let currentCycleTotal = 0;
+        let futureMsiRemaining = 0;
+
+        appState.expenses.forEach(exp => {
+          if (exp.cardId !== card.id) return;
+          const evalCurrent = getExpenseAmountForCycle(exp, cycle.currentCutISO, card.cutDay);
+          if (evalCurrent.applies) {
+            currentCycleTotal += evalCurrent.amount;
+          }
+
+          // Calcular deuda total pendiente en MSI (incluyendo corte actual y futuros)
+          if (exp.type === 'msi') {
+            const totalMonths = parseInt(exp.msiMonths, 10) || 1;
+            const startInstallment = parseInt(exp.msiCurrent, 10) || 1;
+            const monthly = exp.amount / totalMonths;
+            const firstCutISO = getCycleCutDateForDate(exp.date, card.cutDay, exp.cycleOffset || 0);
+            const dFirst = parseISO(firstCutISO);
+            const dCurr = parseISO(cycle.currentCutISO);
+            const monthsPassedSinceFirst = (dCurr.getFullYear() - dFirst.getFullYear()) * 12 + (dCurr.getMonth() - dFirst.getMonth());
+            const currentInstallmentNum = startInstallment + Math.max(0, monthsPassedSinceFirst);
+            const remainingInstallments = Math.max(0, totalMonths - currentInstallmentNum + 1);
+            futureMsiRemaining += remainingInstallments * monthly;
+          }
+        });
+
+        // Verificar si hay domiciliados activos de esta tarjeta que aún no se han cargado en este ciclo
+        const pendingDomCount = appState.domiciliados.filter(dom => {
+          if (!dom.active || dom.cardId !== card.id) return false;
+          // Revisar si ya existe un gasto con mismo concepto en este ciclo
+          const alreadyExists = appState.expenses.some(exp =>
+            exp.cardId === card.id &&
+            exp.concept.toUpperCase() === dom.concept.toUpperCase() &&
+            getCycleCutDateForDate(exp.date, card.cutDay, exp.cycleOffset || 0) === cycle.currentCutISO
+          );
+          return !alreadyExists;
+        }).length;
+
+        // Etiqueta de días restantes al corte
+        let cutStatusText = '';
+        let cutStatusClass = 'bg-white/20 text-white';
+        if (cycle.daysToCut === 0) {
+          cutStatusText = '¡Corta HOY!';
+          cutStatusClass = 'bg-amber-300 text-slate-900 font-extrabold';
+        } else if (cycle.daysToCut > 0 && cycle.daysToCut <= 4) {
+          cutStatusText = `Corta en ${cycle.daysToCut} día${cycle.daysToCut > 1 ? 's' : ''}`;
+          cutStatusClass = 'bg-rose-500 text-white font-bold';
+        } else if (cycle.daysToCut >= 25) {
+          cutStatusText = `Recién cortó (${cycle.daysToCut}d)`;
+          cutStatusClass = 'bg-emerald-400 text-slate-950 font-bold';
+        } else {
+          cutStatusText = `Faltan ${cycle.daysToCut} días`;
+        }
+
+        const isSelected = selectedFilterCard === card.id;
+
+        return `
+          <div onclick="quickFilterByCard('${card.id}')" class="card-hover cursor-pointer rounded-2xl bg-gradient-to-br ${card.gradient} text-white p-4 shadow-md relative overflow-hidden flex flex-col justify-between ${isSelected ? 'ring-4 ring-slate-900/40' : ''}">
+            <!-- Decoración sutil de tarjeta -->
+            <div class="absolute -right-6 -top-6 w-28 h-28 rounded-full bg-white/10 pointer-events-none"></div>
+            <div class="absolute -left-6 -bottom-8 w-24 h-24 rounded-full bg-black/10 pointer-events-none"></div>
+
+            <!-- Cabecera Tarjeta -->
+            <div class="flex items-start justify-between gap-2 relative z-10">
+              <div>
+                <span class="text-[10px] uppercase tracking-widest text-white/75 font-semibold block">${card.bank}</span>
+                <h3 class="text-base font-extrabold tracking-tight flex items-center gap-1.5">
+                  ${card.name}
+                  ${isSelected ? '<i class="fa-solid fa-filter text-xs text-emerald-300" title="Filtrada en tabla"></i>' : ''}
+                </h3>
+              </div>
+              <span class="px-2.5 py-1 rounded-full text-[11px] ${cutStatusClass} whitespace-nowrap shadow-xs">
+                ${cutStatusText}
+              </span>
+            </div>
+
+            <!-- Monto Acumulado al Corte Actual -->
+            <div class="my-3.5 relative z-10">
+              <span class="text-[11px] text-white/80 block">Acumulado al corte (${formatExcelDate(cycle.currentCutISO)}):</span>
+              <div class="text-2xl font-extrabold tracking-tight mt-0.5">${formatCurrency(currentCycleTotal)}</div>
+              ${pendingDomCount > 0 ? `
+                <div class="mt-1 inline-flex items-center gap-1 text-[10px] bg-black/25 px-2 py-0.5 rounded-md text-amber-200">
+                  <i class="fa-solid fa-clock"></i> +${pendingDomCount} domiciliado(s) pendiente(s) este mes
+                </div>
+              ` : ''}
+            </div>
+
+            <!-- Fechas de Corte y Fecha Límite de Pago -->
+            <div class="bg-black/25 backdrop-blur-xs rounded-xl p-2.5 space-y-1.5 text-xs relative z-10">
+              <div class="flex items-center justify-between">
+                <span class="text-white/75">Día de corte:</span>
+                <span class="font-bold">Día ${card.cutDay} (${formatExcelDate(cycle.currentCutISO)})</span>
+              </div>
+              <div class="flex items-center justify-between gap-1">
+                <span class="text-white/75">Fecha límite (+${card.graceDays}d):</span>
+                <div class="flex items-center gap-1.5">
+                  <span class="font-bold ${cycle.isOverridden ? 'text-amber-300 underline decoration-dotted' : 'text-emerald-300'}">
+                    ${formatExcelDate(cycle.dueISO)}
+                  </span>
+                  <button type="button" onclick="event.stopPropagation(); openDueDateModal('${card.id}', '${cycle.currentCutISO}', '${cycle.dueISO}')" class="w-5 h-5 rounded-md bg-white/15 hover:bg-white/30 flex items-center justify-center text-[10px] transition cursor-pointer" title="Ajustar manualmente si cae en fin de semana o día inhábil">
+                    <i class="fa-solid fa-pen"></i>
+                  </button>
+                </div>
+              </div>
+              ${futureMsiRemaining > 0 ? `
+                <div class="pt-1 border-t border-white/10 flex items-center justify-between text-[11px] text-white/80">
+                  <span>Saldo total MSI:</span>
+                  <span class="font-semibold">${formatCurrency(futureMsiRemaining)}</span>
+                </div>
+              ` : ''}
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function quickFilterByCard(cardId) {
+      const select = document.getElementById('filterCard');
+      select.value = select.value === cardId ? 'all' : cardId;
+      renderCardsDashboard();
+      renderMovementsTable();
+    }
+
+    // =========================================================================
+    // FORMULARIO DE REGISTRO Y EDICIÓN DE GASTOS
+    // =========================================================================
+    function populateCardSelectors() {
+      const optionsHtml = appState.cards.map(c =>
+        `<option value="${c.id}">${c.name} (Corte día ${c.cutDay})</option>`
+      ).join('');
+
+      document.getElementById('inputCard').innerHTML = optionsHtml;
+      document.getElementById('domCardSelect').innerHTML = optionsHtml;
+
+      const filterSelect = document.getElementById('filterCard');
+      const currentVal = filterSelect.value || 'all';
+      filterSelect.innerHTML = `<option value="all">Todas las tarjetas (4)</option>` +
+        appState.cards.map(c => `<option value="${c.id}">${c.name}</option>`).join('');
+      filterSelect.value = currentVal;
+    }
+
+    function updateLiveCyclePreview() {
+      const cardId = document.getElementById('inputCard').value;
+      const dateISO = document.getElementById('inputDate').value;
+      const badge = document.getElementById('liveCycleBadge');
+
+      const card = appState.cards.find(c => c.id === cardId);
+      if (!card || !dateISO) return;
+
+      const cutISO = getCycleCutDateForDate(dateISO, card.cutDay, 0);
+      const overrideKey = `${card.id}_${cutISO}`;
+      const dueISO = appState.dueDateOverrides[overrideKey] || addDaysISO(cutISO, card.graceDays);
+      const isSameAsCutDay = parseISO(dateISO).getDate() === card.cutDay;
+
+      badge.innerHTML = `
+        <i class="fa-regular fa-calendar-check text-indigo-600"></i>
+        <span>Entra al corte: <strong class="text-slate-900">${formatExcelDate(cutISO)}</strong>${isSameAsCutDay ? ' <span class="text-amber-700 font-semibold">(mismo día de corte → sig. ciclo)</span>' : ''} · Pagar antes del <strong class="text-emerald-700">${formatExcelDate(dueISO)}</strong></span>
+      `;
+    }
+
+    function toggleTypeOptions() {
+      const type = document.getElementById('inputType').value;
+      const msiBox = document.getElementById('msiOptionsBox');
+      const domBox = document.getElementById('domiciliadoOptionsBox');
+      const spacerBox = document.getElementById('contadoSpacerBox');
+
+      msiBox.classList.add('hidden');
+      domBox.classList.add('hidden');
+      spacerBox.classList.add('hidden');
+
+      if (type === 'msi') {
+        msiBox.classList.remove('hidden');
+        updateMsiCalculation();
+      } else if (type === 'domiciliado') {
+        domBox.classList.remove('hidden');
+      } else {
+        spacerBox.classList.remove('hidden');
+      }
+    }
+
+    function updateMsiCalculation() {
+      const amount = parseFloat(document.getElementById('inputAmount').value) || 0;
+      const months = parseInt(document.getElementById('inputMsiMonths').value, 10) || 1;
+      const monthly = amount / months;
+      document.getElementById('msiMonthlyPreview').textContent = `${formatCurrency(monthly)}/m`;
+    }
+
+    function handleSaveExpense(e) {
+      e.preventDefault();
+
+      const editId = document.getElementById('editExpenseId').value;
+      const cardId = document.getElementById('inputCard').value;
+      const date = document.getElementById('inputDate').value;
+      const concept = document.getElementById('inputConcept').value.trim();
+      const amount = parseFloat(document.getElementById('inputAmount').value);
+      const type = document.getElementById('inputType').value;
+      const msiMonths = type === 'msi' ? parseInt(document.getElementById('inputMsiMonths').value, 10) : 1;
+      const msiCurrent = type === 'msi' ? parseInt(document.getElementById('inputMsiCurrent').value, 10) : 1;
+      const forMom = document.getElementById('inputForMom').checked;
+
+      if (!concept || isNaN(amount) || amount <= 0) {
+        showToast('Por favor ingresa un concepto e importe válido.', 'error');
+        return;
+      }
+
+      if (editId) {
+        const idx = appState.expenses.findIndex(x => x.id === editId);
+        if (idx !== -1) {
+          appState.expenses[idx] = {
+            ...appState.expenses[idx],
+            cardId,
+            date,
+            concept,
+            amount,
+            type,
+            msiMonths,
+            msiCurrent,
+            forMom
+          };
+          showToast('Movimiento actualizado correctamente.');
+        }
+        cancelEditExpense();
+      } else {
+        const newExpense = {
+          id: 'exp_' + Date.now(),
+          cardId,
+          date,
+          concept,
+          amount,
+          type,
+          msiMonths,
+          msiCurrent,
+          forMom,
+          momPaid: false
+        };
+        appState.expenses.unshift(newExpense);
+
+        // Si marcó domiciliado, registrar en plantilla recurrente si no existe
+        if (type === 'domiciliado') {
+          const dayOfMonth = parseISO(date).getDate();
+          const existsDom = appState.domiciliados.some(
+            d => d.cardId === cardId && d.concept.toUpperCase() === concept.toUpperCase()
+          );
+          if (!existsDom) {
+            appState.domiciliados.push({
+              id: 'dom_' + Date.now(),
+              cardId,
+              concept,
+              dayOfMonth,
+              amount,
+              active: true
+            });
+          }
+        }
+
+        showToast(forMom ? 'Compra para Mamá registrada en su apartado y en el corte.' : 'Gasto registrado y asignado a su corte.');
+      }
+
+      // Limpiar campos del formulario manteniendo tarjeta y fecha
+      document.getElementById('inputConcept').value = '';
+      document.getElementById('inputAmount').value = '';
+      document.getElementById('inputType').value = 'contado';
+      document.getElementById('inputForMom').checked = false;
+      toggleTypeOptions();
+
+      saveState();
+      refreshAllViews();
+    }
+
+    function startEditExpense(id) {
+      const exp = appState.expenses.find(x => x.id === id);
+      if (!exp) return;
+
+      document.getElementById('editExpenseId').value = exp.id;
+      document.getElementById('inputCard').value = exp.cardId;
+      document.getElementById('inputDate').value = exp.date;
+      document.getElementById('inputConcept').value = exp.concept;
+      document.getElementById('inputAmount').value = exp.amount;
+      document.getElementById('inputType').value = exp.type;
+      document.getElementById('inputForMom').checked = Boolean(exp.forMom);
+
+      toggleTypeOptions();
+      if (exp.type === 'msi') {
+        document.getElementById('inputMsiMonths').value = exp.msiMonths;
+        document.getElementById('inputMsiCurrent').value = exp.msiCurrent;
+        updateMsiCalculation();
+      }
+
+      document.getElementById('formTitle').textContent = 'Editando Movimiento';
+      document.getElementById('submitExpenseBtn').innerHTML = '<i class="fa-solid fa-floppy-disk"></i><span>Guardar Cambios</span>';
+      document.getElementById('cancelEditBtn').classList.remove('hidden');
+
+      updateLiveCyclePreview();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+
+    function cancelEditExpense() {
+      document.getElementById('editExpenseId').value = '';
+      document.getElementById('inputConcept').value = '';
+      document.getElementById('inputAmount').value = '';
+      document.getElementById('inputType').value = 'contado';
+      document.getElementById('inputForMom').checked = false;
+      toggleTypeOptions();
+
+      document.getElementById('formTitle').textContent = 'Registrar Nuevo Movimiento';
+      document.getElementById('submitExpenseBtn').innerHTML = '<i class="fa-solid fa-check"></i><span>Agregar Gasto</span>';
+      document.getElementById('cancelEditBtn').classList.add('hidden');
+      updateLiveCyclePreview();
+    }
+
+    function deleteExpense(id) {
+      appState.expenses = appState.expenses.filter(x => x.id !== id);
+      saveState();
+      refreshAllViews();
+      showToast('Movimiento eliminado.', 'info');
+    }
+
+    function shiftExpenseCycle(id, delta) {
+      const exp = appState.expenses.find(x => x.id === id);
+      if (!exp) return;
+      exp.cycleOffset = (exp.cycleOffset || 0) + delta;
+      saveState();
+      refreshAllViews();
+      const card = appState.cards.find(c => c.id === exp.cardId);
+      const newCut = card ? getCycleCutDateForDate(exp.date, card.cutDay, exp.cycleOffset) : '';
+      showToast(`Movimiento recorrido al corte ${formatExcelDate(newCut)}.`, 'info');
+    }
+
+    function openNewMomExpenseForm() {
+      cancelEditExpense();
+      document.getElementById('inputForMom').checked = true;
+      document.getElementById('inputCard').value = 'joy_banamex';
+      updateLiveCyclePreview();
+      document.getElementById('inputConcept').focus();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      showToast('Modo "Compra para Mamá" activado en el formulario.', 'info');
+    }
+
+    function toggleMomPaidStatus(id) {
+      const exp = appState.expenses.find(x => x.id === id);
+      if (!exp) return;
+      exp.momPaid = !exp.momPaid;
+      saveState();
+      refreshAllViews();
+      showToast(exp.momPaid ? 'Marcado como pagado por Mamá.' : 'Marcado como pendiente de reembolso.', 'info');
+    }
+
+    // =========================================================================
+    // TABLA DE MOVIMIENTOS LIMPIA (SIN COLORES EN CELDAS) + FILTROS
+    // =========================================================================
+    function renderMovementsTable() {
+      const tbody = document.getElementById('movementsTableBody');
+      const filterCard = document.getElementById('filterCard').value;
+      const filterCycle = document.getElementById('filterCycle').value;
+      const filterOwner = document.getElementById('filterOwner').value;
+      const filterType = document.getElementById('filterType').value;
+      const search = document.getElementById('filterSearch').value.trim().toUpperCase();
+
+      const rows = [];
+
+      appState.expenses.forEach(exp => {
+        if (filterCard !== 'all' && exp.cardId !== filterCard) return;
+        if (filterOwner === 'mom' && !exp.forMom) return;
+        if (filterOwner === 'mine' && exp.forMom) return;
+        if (filterType !== 'all' && exp.type !== filterType) return;
+        if (search && !exp.concept.toUpperCase().includes(search)) return;
+
+        const card = appState.cards.find(c => c.id === exp.cardId);
+        if (!card) return;
+
+        const cycleInfo = getCardCycleInfo(card, referenceDateStr);
+
+        if (filterCycle === 'all') {
+          const firstCutISO = getCycleCutDateForDate(exp.date, card.cutDay, exp.cycleOffset || 0);
+          const displayAmount = exp.type === 'msi' ? (exp.amount / exp.msiMonths) : exp.amount;
+          const modLabel = exp.type === 'msi'
+            ? `MSI ${exp.msiCurrent}/${exp.msiMonths} (Total ${formatCurrency(exp.amount)})`
+            : exp.type === 'domiciliado'
+              ? 'Domiciliado'
+              : 'Contado';
+
+          rows.push({
+            exp,
+            card,
+            assignedCutISO: firstCutISO,
+            displayAmount,
+            modLabel
+          });
+        } else {
+          const targetCutISO = filterCycle === 'current'
+            ? cycleInfo.currentCutISO
+            : filterCycle === 'next'
+              ? cycleInfo.nextCutISO
+              : cycleInfo.prevCutISO;
+
+          const evalRes = getExpenseAmountForCycle(exp, targetCutISO, card.cutDay);
+          if (evalRes.applies) {
+            rows.push({
+              exp,
+              card,
+              assignedCutISO: targetCutISO,
+              displayAmount: evalRes.amount,
+              modLabel: evalRes.installmentLabel
+            });
+          }
+        }
+      });
+
+      // Ordenar por fecha ascendente
+      rows.sort((a, b) => a.exp.date.localeCompare(b.exp.date));
+
+      let totalSum = 0;
+
+      if (rows.length === 0) {
+        tbody.innerHTML = `
+          <tr>
+            <td colspan="8" class="py-10 px-4 text-center text-slate-500">
+              <i class="fa-regular fa-folder-open text-2xl mb-2 block text-slate-300"></i>
+              No hay movimientos que coincidan con los filtros seleccionados.
+            </td>
+          </tr>
+        `;
+      } else {
+        tbody.innerHTML = rows.map(({ exp, card, assignedCutISO, displayAmount, modLabel }) => {
+          totalSum += displayAmount;
+
+          const overrideKey = `${card.id}_${assignedCutISO}`;
+          const assignedDueISO = appState.dueDateOverrides[overrideKey] || addDaysISO(assignedCutISO, card.graceDays);
+          const hasManualShift = Boolean(exp.cycleOffset && exp.cycleOffset !== 0);
+
+          const momBadge = exp.forMom
+            ? `<span class="ml-2 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-900 border border-amber-300 align-middle"><i class="fa-solid fa-heart text-[9px] text-amber-600"></i> Mamá</span>`
+            : '';
+
+          return `
+            <tr class="hover:bg-slate-50/90 transition bg-white">
+              <td class="py-2.5 px-3 border-r border-slate-200 text-center font-medium text-slate-700 whitespace-nowrap">
+                ${formatExcelDate(exp.date)}
+              </td>
+              <td class="py-2.5 px-3 border-r border-slate-200 whitespace-nowrap">
+                <span class="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-bold border ${card.badgeBg}">
+                  ${card.name}
+                </span>
+              </td>
+              <td class="py-2.5 px-4 border-r border-slate-200 font-semibold text-slate-900">
+                <span>${exp.concept}</span>${momBadge}
+              </td>
+              <td class="py-2.5 px-3 border-r border-slate-200 whitespace-nowrap">
+                <span class="text-xs font-medium ${exp.type === 'msi' ? 'text-indigo-700 font-bold' : exp.type === 'domiciliado' ? 'text-sky-700 font-semibold' : 'text-slate-600'}">
+                  ${modLabel}
+                </span>
+              </td>
+              <td class="py-2.5 px-3 border-r border-slate-200 text-center text-xs font-semibold text-slate-700 whitespace-nowrap">
+                <div class="inline-flex items-center justify-center gap-1">
+                  <button onclick="shiftExpenseCycle('${exp.id}', -1)" class="w-5 h-5 rounded hover:bg-slate-200 text-slate-400 hover:text-slate-800 transition cursor-pointer" title="Mover al corte anterior (-1 mes)">
+                    <i class="fa-solid fa-chevron-left text-[10px]"></i>
+                  </button>
+                  <span class="${hasManualShift ? 'text-indigo-700 font-bold underline decoration-dotted' : ''}" title="${hasManualShift ? 'Corte ajustado manualmente' : 'Corte calculado automáticamente'}">
+                    ${formatExcelDate(assignedCutISO)}
+                  </span>
+                  <button onclick="shiftExpenseCycle('${exp.id}', 1)" class="w-5 h-5 rounded hover:bg-slate-200 text-slate-400 hover:text-slate-800 transition cursor-pointer" title="Mover al siguiente corte (+1 mes, si el comercio tardó en procesar)">
+                    <i class="fa-solid fa-chevron-right text-[10px]"></i>
+                  </button>
+                </div>
+              </td>
+              <td class="py-2.5 px-3 border-r border-slate-200 text-center text-xs font-semibold text-emerald-700 whitespace-nowrap">
+                ${formatExcelDate(assignedDueISO)}
+              </td>
+              <td class="py-2.5 px-4 border-r border-slate-200 text-right text-sm font-bold text-slate-900 tabular-nums whitespace-nowrap bg-white">
+                ${formatCurrency(displayAmount)}
+              </td>
+              <td class="py-2.5 px-3 text-center whitespace-nowrap">
+                <div class="inline-flex items-center gap-1">
+                  <button onclick="startEditExpense('${exp.id}')" class="p-1.5 rounded-lg text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 transition cursor-pointer" title="Editar movimiento">
+                    <i class="fa-solid fa-pen-to-square"></i>
+                  </button>
+                  <button onclick="deleteExpense('${exp.id}')" class="p-1.5 rounded-lg text-slate-500 hover:text-rose-600 hover:bg-rose-50 transition cursor-pointer" title="Eliminar movimiento">
+                    <i class="fa-solid fa-trash-can"></i>
+                  </button>
+                </div>
+              </td>
+            </tr>
+          `;
+        }).join('');
+      }
+
+      document.getElementById('tableFooterTotal').textContent = formatCurrency(totalSum);
+      document.getElementById('topFilteredSum').textContent = formatCurrency(totalSum);
+      document.getElementById('badgeMovCount').textContent = rows.length;
+    }
+
+    // =========================================================================
+    // APARTADO ESPECIAL: COMPRAS PARA MAMÁ
+    // =========================================================================
+    function renderMomSection() {
+      const momExpenses = appState.expenses.filter(e => Boolean(e.forMom));
+      document.getElementById('badgeMomCount').textContent = momExpenses.length;
+
+      let currentCycleDue = 0;
+      let totalMsiRemaining = 0;
+      let totalHistorical = 0;
+      let totalReimbursed = 0;
+
+      const listContainer = document.getElementById('momExpensesList');
+
+      if (momExpenses.length === 0) {
+        listContainer.innerHTML = `
+          <div class="col-span-full p-8 text-center border border-dashed border-slate-300 rounded-2xl text-slate-500 text-xs">
+            <i class="fa-solid fa-heart text-2xl text-amber-300 mb-2 block"></i>
+            No hay compras registradas para Mamá todavía. Usa el botón <strong>"+ Registrar compra para Mamá"</strong> o marca la casilla <strong>"Para Mamá"</strong> al agregar un movimiento.
+          </div>
+        `;
+      } else {
+        // Ordenar por fecha más reciente primero
+        const sortedMom = [...momExpenses].sort((a, b) => b.date.localeCompare(a.date));
+
+        listContainer.innerHTML = sortedMom.map(exp => {
+          const card = appState.cards.find(c => c.id === exp.cardId) || appState.cards[0];
+          const cycle = getCardCycleInfo(card, referenceDateStr);
+          const firstCutISO = getCycleCutDateForDate(exp.date, card.cutDay, exp.cycleOffset || 0);
+          const overrideKey = `${card.id}_${firstCutISO}`;
+          const dueISO = appState.dueDateOverrides[overrideKey] || addDaysISO(firstCutISO, card.graceDays);
+
+          totalHistorical += exp.amount;
+          if (exp.momPaid) {
+            totalReimbursed += exp.amount;
+          }
+
+          // Evaluar cuánto corresponde cobrar en el ciclo actual
+          const evalCurrent = getExpenseAmountForCycle(exp, cycle.currentCutISO, card.cutDay);
+          if (evalCurrent.applies && !exp.momPaid) {
+            currentCycleDue += evalCurrent.amount;
+          }
+
+          // Si es MSI, calcular detalle de mensualidades y saldo restante
+          let msiDetailHtml = '';
+          let amountMainDisplay = formatCurrency(exp.amount);
+          let amountSubDisplay = 'Pago único (Contado)';
+
+          if (exp.type === 'msi') {
+            const totalMonths = parseInt(exp.msiMonths, 10) || 1;
+            const startInstallment = parseInt(exp.msiCurrent, 10) || 1;
+            const monthly = exp.amount / totalMonths;
+
+            const dFirst = parseISO(firstCutISO);
+            const dCurr = parseISO(cycle.currentCutISO);
+            const monthsElapsed = Math.max(0, (dCurr.getFullYear() - dFirst.getFullYear()) * 12 + (dCurr.getMonth() - dFirst.getMonth()));
+            const currentNum = Math.min(totalMonths, startInstallment + monthsElapsed);
+            const remainingMonths = Math.max(0, totalMonths - currentNum);
+            const remainingBal = exp.momPaid ? 0 : (remainingMonths * monthly);
+
+            totalMsiRemaining += remainingBal;
+            amountMainDisplay = `${formatCurrency(monthly)} <span class="text-xs font-semibold text-slate-500">/ mes</span>`;
+            amountSubDisplay = `Total compra: ${formatCurrency(exp.amount)} · Mensualidad ${currentNum} de ${totalMonths}`;
+
+            const pct = Math.min(100, Math.round((currentNum / totalMonths) * 100));
+            msiDetailHtml = `
+              <div class="pt-2 border-t border-slate-100 space-y-1">
+                <div class="flex justify-between text-[11px] font-semibold text-slate-600">
+                  <span>Progreso MSI (${currentNum}/${totalMonths})</span>
+                  <span>Saldo por diferir: ${formatCurrency(remainingBal)}</span>
+                </div>
+                <div class="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
+                  <div class="h-full bg-indigo-600 rounded-full" style="width: ${pct}%"></div>
+                </div>
+              </div>
+            `;
+          }
+
+          return `
+            <div class="p-4 rounded-2xl border ${exp.momPaid ? 'border-emerald-200 bg-emerald-50/30' : 'border-slate-200 bg-white'} shadow-2xs flex flex-col justify-between gap-3">
+              <div class="flex items-start justify-between gap-3">
+                <div class="space-y-1">
+                  <div class="flex items-center gap-2 flex-wrap">
+                    <span class="px-2 py-0.5 rounded-md text-[11px] font-bold border ${card.badgeBg}">${card.name}</span>
+                    <span class="text-xs text-slate-500 font-medium">${formatExcelDate(exp.date)}</span>
+                    ${exp.momPaid
+                      ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800"><i class="fa-solid fa-check mr-1"></i>Liquidado por Mamá</span>`
+                      : `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-900">Pendiente de cobro</span>`
+                    }
+                  </div>
+                  <h5 class="text-sm font-extrabold text-slate-900">${exp.concept}</h5>
+                </div>
+                <div class="text-right shrink-0">
+                  <div class="text-base font-extrabold text-slate-900">${amountMainDisplay}</div>
+                  <div class="text-[11px] text-slate-500">${amountSubDisplay}</div>
+                </div>
+              </div>
+
+              ${msiDetailHtml}
+
+              <div class="pt-2.5 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div class="text-slate-600 space-x-2">
+                  <span>Corte: <strong class="text-slate-800">${formatExcelDate(firstCutISO)}</strong></span>
+                  <span>·</span>
+                  <span>Límite pago: <strong class="text-slate-800">${formatExcelDate(dueISO)}</strong></span>
+                </div>
+                <div class="flex items-center gap-1.5">
+                  <button onclick="toggleMomPaidStatus('${exp.id}')" class="px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${exp.momPaid ? 'bg-slate-200 hover:bg-slate-300 text-slate-700' : 'bg-emerald-600 hover:bg-emerald-700 text-white'}">
+                    ${exp.momPaid ? 'Marcar pendiente' : 'Marcar Pagado por Mamá'}
+                  </button>
+                  <button onclick="startEditExpense('${exp.id}')" class="p-1.5 rounded-lg text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 transition cursor-pointer" title="Editar">
+                    <i class="fa-solid fa-pen-to-square"></i>
+                  </button>
+                </div>
+              </div>
+            </div>
+          `;
+        }).join('');
+      }
+
+      document.getElementById('momCurrentCycleDue').textContent = formatCurrency(currentCycleDue);
+      document.getElementById('momMsiRemaining').textContent = formatCurrency(totalMsiRemaining);
+      document.getElementById('momTotalHistorical').textContent = formatCurrency(totalHistorical);
+      document.getElementById('momReimbursedSummary').textContent = `Reembolsado: ${formatCurrency(totalReimbursed)} · Pendiente total: ${formatCurrency(Math.max(0, totalHistorical - totalReimbursed))}`;
+    }
+
+    // =========================================================================
+    // SECCIÓN DE PAGOS DOMICILIADOS Y MSI ACTIVOS
+    // =========================================================================
+    function renderRecurrentesAndMsi() {
+      // 1. Renderizar Domiciliados
+      const domList = document.getElementById('domiciliadosList');
+      if (appState.domiciliados.length === 0) {
+        domList.innerHTML = `<div class="p-6 text-center text-xs text-slate-400 border border-dashed border-slate-300 rounded-xl">No tienes pagos domiciliados registrados aún.</div>`;
+      } else {
+        domList.innerHTML = appState.domiciliados.map(dom => {
+          const card = appState.cards.find(c => c.id === dom.cardId) || appState.cards[0];
+          const cycle = getCardCycleInfo(card, referenceDateStr);
+
+          const appliedInCurrent = appState.expenses.some(exp =>
+            exp.cardId === card.id &&
+            exp.concept.toUpperCase() === dom.concept.toUpperCase() &&
+            getCycleCutDateForDate(exp.date, card.cutDay, exp.cycleOffset || 0) === cycle.currentCutISO
+          );
+
+          return `
+            <div class="p-3 rounded-xl border ${dom.active ? 'border-slate-200 bg-white' : 'border-slate-200 bg-slate-50 opacity-60'} flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div class="space-y-0.5">
+                <div class="flex items-center gap-2 flex-wrap">
+                  <span class="px-2 py-0.5 rounded text-[10px] font-bold border ${card.badgeBg}">${card.name}</span>
+                  <span class="text-xs font-extrabold text-slate-900">${dom.concept}</span>
+                </div>
+                <div class="text-[11px] text-slate-500">
+                  Cargo habitual: <strong>Día ${dom.dayOfMonth}</strong> · Monto: <strong class="text-slate-800">${formatCurrency(dom.amount)}</strong>
+                </div>
+              </div>
+              <div class="flex items-center gap-1.5 self-end sm:self-center">
+                ${appliedInCurrent
+                  ? `<span class="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-bold"><i class="fa-solid fa-check mr-1"></i>Cargado en corte</span>`
+                  : `<button onclick="applySingleDomiciliado('${dom.id}')" class="px-2.5 py-1 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-[11px] font-semibold cursor-pointer">Aplicar hoy</button>`
+                }
+                <button onclick="toggleDomiciliadoActive('${dom.id}')" class="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 text-xs cursor-pointer" title="${dom.active ? 'Pausar domiciliación' : 'Activar domiciliación'}">
+                  <i class="fa-solid ${dom.active ? 'fa-pause' : 'fa-play'}"></i>
+                </button>
+                <button onclick="deleteDomiciliadoTemplate('${dom.id}')" class="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 text-xs cursor-pointer" title="Eliminar">
+                  <i class="fa-solid fa-trash-can"></i>
+                </button>
+              </div>
+            </div>
+          `;
+        }).join('');
+      }
+
+      // 2. Renderizar Planes MSI Activos
+      const msiList = document.getElementById('msiActiveList');
+      const msiExpenses = appState.expenses.filter(e => e.type === 'msi');
+      let totalRemainingMsi = 0;
+
+      if (msiExpenses.length === 0) {
+        msiList.innerHTML = `<div class="p-6 text-center text-xs text-slate-400 border border-dashed border-slate-300 rounded-xl">No tienes compras a Meses Sin Intereses registradas.</div>`;
+      } else {
+        msiList.innerHTML = msiExpenses.map(exp => {
+          const card = appState.cards.find(c => c.id === exp.cardId) || appState.cards[0];
+          const cycle = getCardCycleInfo(card, referenceDateStr);
+          const totalMonths = parseInt(exp.msiMonths, 10) || 1;
+          const startInstallment = parseInt(exp.msiCurrent, 10) || 1;
+          const monthly = exp.amount / totalMonths;
+
+          const firstCutISO = getCycleCutDateForDate(exp.date, card.cutDay, exp.cycleOffset || 0);
+          const dFirst = parseISO(firstCutISO);
+          const dCurr = parseISO(cycle.currentCutISO);
+          const monthsElapsed = Math.max(0, (dCurr.getFullYear() - dFirst.getFullYear()) * 12 + (dCurr.getMonth() - dFirst.getMonth()));
+          const currentNum = Math.min(totalMonths, startInstallment + monthsElapsed);
+          const remainingMonths = Math.max(0, totalMonths - currentNum);
+          const remainingBalance = remainingMonths * monthly;
+          totalRemainingMsi += remainingBalance;
+
+          const pct = Math.min(100, Math.round((currentNum / totalMonths) * 100));
+
+          return `
+            <div class="p-3.5 rounded-xl border border-slate-200 bg-white space-y-2">
+              <div class="flex items-start justify-between gap-2">
+                <div>
+                  <div class="flex items-center gap-2">
+                    <span class="px-2 py-0.5 rounded text-[10px] font-bold border ${card.badgeBg}">${card.name}</span>
+                    <span class="text-xs font-extrabold text-slate-900">${exp.concept}</span>
+                  </div>
+                  <span class="text-[11px] text-slate-500">Compra: ${formatExcelDate(exp.date)} · Total original: ${formatCurrency(exp.amount)}</span>
+                </div>
+                <div class="text-right">
+                  <span class="text-xs font-extrabold text-indigo-700 block">${formatCurrency(monthly)} / mes</span>
+                  <span class="text-[11px] text-slate-500">Restante: ${formatCurrency(remainingBalance)}</span>
+                </div>
+              </div>
+
+              <!-- Barra de progreso MSI -->
+              <div class="space-y-1">
+                <div class="flex justify-between text-[11px] font-semibold text-slate-600">
+                  <span>Mensualidad ${currentNum} de ${totalMonths}</span>
+                  <span>${pct}% completado</span>
+                </div>
+                <div class="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
+                  <div class="h-full bg-indigo-600 rounded-full transition-all" style="width: ${pct}%"></div>
+                </div>
+              </div>
+            </div>
+          `;
+        }).join('');
+      }
+
+      document.getElementById('totalMsiDebtBadge').textContent = `Saldo MSI por diferir: ${formatCurrency(totalRemainingMsi)}`;
+      document.getElementById('badgeRecCount').textContent = appState.domiciliados.length + msiExpenses.length;
+    }
+
+    function handleAddDomiciliadoTemplate(e) {
+      e.preventDefault();
+      const cardId = document.getElementById('domCardSelect').value;
+      const concept = document.getElementById('domConceptInput').value.trim().toUpperCase();
+      const dayOfMonth = parseInt(document.getElementById('domDayInput').value, 10) || 1;
+      const amount = parseFloat(document.getElementById('domAmountInput').value);
+
+      if (!concept || isNaN(amount) || amount <= 0) return;
+
+      appState.domiciliados.push({
+        id: 'dom_' + Date.now(),
+        cardId,
+        concept,
+        dayOfMonth,
+        amount,
+        active: true
+      });
+
+      document.getElementById('domConceptInput').value = '';
+      document.getElementById('domAmountInput').value = '';
+      saveState();
+      refreshAllViews();
+      showToast('Cargo domiciliado guardado.');
+    }
+
+    function applySingleDomiciliado(domId) {
+      const dom = appState.domiciliados.find(d => d.id === domId);
+      if (!dom) return;
+      const card = appState.cards.find(c => c.id === dom.cardId);
+      if (!card) return;
+
+      const refDt = parseISO(referenceDateStr);
+      const chargeDateISO = buildClampedDateISO(refDt.getFullYear(), refDt.getMonth(), dom.dayOfMonth);
+
+      appState.expenses.unshift({
+        id: 'exp_' + Date.now(),
+        cardId: dom.cardId,
+        date: chargeDateISO,
+        concept: dom.concept,
+        amount: dom.amount,
+        type: 'domiciliado',
+        msiMonths: 1,
+        msiCurrent: 1,
+        highlight: 'blue'
+      });
+
+      saveState();
+      refreshAllViews();
+      showToast(`Cargo "${dom.concept}" aplicado al corte.`);
+    }
+
+    function applyAllDomiciliadosForCurrentCycle() {
+      let addedCount = 0;
+      const refDt = parseISO(referenceDateStr);
+
+      appState.domiciliados.forEach((dom, idx) => {
+        if (!dom.active) return;
+        const card = appState.cards.find(c => c.id === dom.cardId);
+        if (!card) return;
+
+        const cycle = getCardCycleInfo(card, referenceDateStr);
+        const alreadyExists = appState.expenses.some(exp =>
+          exp.cardId === card.id &&
+          exp.concept.toUpperCase() === dom.concept.toUpperCase() &&
+          getCycleCutDateForDate(exp.date, card.cutDay, exp.cycleOffset || 0) === cycle.currentCutISO
+        );
+
+        if (!alreadyExists) {
+          const chargeDateISO = buildClampedDateISO(refDt.getFullYear(), refDt.getMonth(), dom.dayOfMonth);
+          appState.expenses.unshift({
+            id: `exp_${Date.now()}_${idx}`,
+            cardId: dom.cardId,
+            date: chargeDateISO,
+            concept: dom.concept,
+            amount: dom.amount,
+            type: 'domiciliado',
+            msiMonths: 1,
+            msiCurrent: 1,
+            forMom: false,
+            momPaid: false
+          });
+          addedCount++;
+        }
+      });
+
+      if (addedCount > 0) {
+        saveState();
+        refreshAllViews();
+        showToast(`Se cargaron ${addedCount} pago(s) domiciliado(s) al corte actual.`);
+      } else {
+        showToast('Todos los pagos domiciliados activos ya están cargados en el corte actual.', 'info');
+      }
+    }
+
+    function toggleDomiciliadoActive(domId) {
+      const dom = appState.domiciliados.find(d => d.id === domId);
+      if (!dom) return;
+      dom.active = !dom.active;
+      saveState();
+      refreshAllViews();
+      showToast(dom.active ? 'Domiciliación activada.' : 'Domiciliación pausada.', 'info');
+    }
+
+    function deleteDomiciliadoTemplate(domId) {
+      appState.domiciliados = appState.domiciliados.filter(d => d.id !== domId);
+      saveState();
+      refreshAllViews();
+      showToast('Plantilla domiciliada eliminada.', 'info');
+    }
+
+    // =========================================================================
+    // NAVEGACIÓN DE PESTAÑAS, MENÚ RESPALDO Y MODALES
+    // =========================================================================
+    function switchTab(tabName) {
+      const tabs = [
+        { key: 'movimientos', btn: 'tabBtnMovimientos', panel: 'tabContentMovimientos' },
+        { key: 'mama', btn: 'tabBtnMama', panel: 'tabContentMama' },
+        { key: 'recurrentes', btn: 'tabBtnRecurrentes', panel: 'tabContentRecurrentes' }
+      ];
+
+      tabs.forEach(t => {
+        const btnEl = document.getElementById(t.btn);
+        const panelEl = document.getElementById(t.panel);
+        const isActive = t.key === tabName;
+
+        if (isActive) {
+          panelEl.classList.remove('hidden');
+          btnEl.classList.add('border-slate-900', 'bg-white', 'text-slate-900', 'font-bold');
+          btnEl.classList.remove('border-transparent', 'text-slate-600', 'font-semibold');
+        } else {
+          panelEl.classList.add('hidden');
+          btnEl.classList.remove('border-slate-900', 'bg-white', 'text-slate-900', 'font-bold');
+          btnEl.classList.add('border-transparent', 'text-slate-600', 'font-semibold');
+        }
+      });
+    }
+
+    function toggleBackupMenu() {
+      const menu = document.getElementById('backupMenu');
+      menu.classList.toggle('hidden');
+    }
+
+    // Cerrar menú de respaldo si se hace clic fuera
+    document.addEventListener('click', function(e) {
+      const menu = document.getElementById('backupMenu');
+      if (!menu || menu.classList.contains('hidden')) return;
+      const wrapper = menu.parentElement;
+      if (wrapper && !wrapper.contains(e.target)) {
+        menu.classList.add('hidden');
+      }
+    });
+
+    // Modal 1: Configuración de días de corte y gracia
+    function openConfigModal() {
+      const container = document.getElementById('configCardsForm');
+      container.innerHTML = appState.cards.map(card => `
+        <div class="p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 grid grid-cols-1 sm:grid-cols-12 gap-3 items-center">
+          <div class="sm:col-span-5">
+            <span class="text-[11px] uppercase tracking-wider text-slate-400 font-bold block">${card.bank}</span>
+            <span class="text-sm font-extrabold text-slate-900">${card.name}</span>
+          </div>
+          <div class="sm:col-span-4">
+            <label class="block text-[11px] font-semibold text-slate-600 mb-1">Día de corte (1-31)</label>
+            <input type="number" id="cfg_cut_${card.id}" min="1" max="31" value="${card.cutDay}" class="w-full px-3 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-bold text-slate-900" />
+          </div>
+          <div class="sm:col-span-3">
+            <label class="block text-[11px] font-semibold text-slate-600 mb-1">Días para pago</label>
+            <input type="number" id="cfg_grace_${card.id}" min="1" max="45" value="${card.graceDays}" class="w-full px-3 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-bold text-slate-900" />
+          </div>
+        </div>
+      `).join('');
+
+      document.getElementById('configModal').classList.remove('hidden');
+    }
+
+    function closeConfigModal() {
+      document.getElementById('configModal').classList.add('hidden');
+    }
+
+    function saveCardsConfig() {
+      appState.cards.forEach(card => {
+        const cutInput = document.getElementById(`cfg_cut_${card.id}`);
+        const graceInput = document.getElementById(`cfg_grace_${card.id}`);
+        if (cutInput) {
+          const val = parseInt(cutInput.value, 10);
+          if (!isNaN(val) && val >= 1 && val <= 31) card.cutDay = val;
+        }
+        if (graceInput) {
+          const gVal = parseInt(graceInput.value, 10);
+          if (!isNaN(gVal) && gVal >= 1 && gVal <= 45) card.graceDays = gVal;
+        }
+      });
+
+      saveState();
+      populateCardSelectors();
+      refreshAllViews();
+      closeConfigModal();
+      showToast('Configuración de cortes y fechas de pago actualizada.');
+    }
+
+    // Modal 2: Ajuste manual de fecha límite de pago para un corte puntual
+    function openDueDateModal(cardId, cutISO, currentDueISO) {
+      const card = appState.cards.find(c => c.id === cardId);
+      if (!card) return;
+
+      document.getElementById('overrideCardId').value = cardId;
+      document.getElementById('overrideCycleKey').value = `${cardId}_${cutISO}`;
+      document.getElementById('overrideDueDateInput').value = currentDueISO;
+      document.getElementById('dueDateModalDesc').innerHTML = `
+        Ajusta la fecha límite de pago para <strong>${card.name}</strong> correspondiente al corte del <strong>${formatExcelDate(cutISO)}</strong> si tu estado de cuenta recorrió el vencimiento por fin de semana o día festivo.
+      `;
+
+      document.getElementById('dueDateModal').classList.remove('hidden');
+    }
+
+    function closeDueDateModal() {
+      document.getElementById('dueDateModal').classList.add('hidden');
+    }
+
+    function shiftOverrideDays(days) {
+      const input = document.getElementById('overrideDueDateInput');
+      if (!input.value) return;
+      input.value = addDaysISO(input.value, days);
+    }
+
+    function resetOverrideDueDate() {
+      const key = document.getElementById('overrideCycleKey').value;
+      if (key && appState.dueDateOverrides[key]) {
+        delete appState.dueDateOverrides[key];
+        saveState();
+        refreshAllViews();
+      }
+      closeDueDateModal();
+      showToast('Fecha límite restaurada al cálculo automático (+20 días).', 'info');
+    }
+
+    function saveDueDateOverride() {
+      const key = document.getElementById('overrideCycleKey').value;
+      const newDate = document.getElementById('overrideDueDateInput').value;
+      if (key && newDate) {
+        appState.dueDateOverrides[key] = newDate;
+        saveState();
+        refreshAllViews();
+        showToast('Fecha límite personalizada aplicada.');
+      }
+      closeDueDateModal();
+    }
+
+    function exportCSV() {
+      const headers = ['FECHA', 'TARJETA', 'CONCEPTO', 'TITULAR', 'MODALIDAD', 'FECHA_CORTE', 'FECHA_PAGO', 'IMPORTE'];
+      const lines = [headers.join(',')];
+
+      appState.expenses.forEach(exp => {
+        const card = appState.cards.find(c => c.id === exp.cardId);
+        const cutISO = card ? getCycleCutDateForDate(exp.date, card.cutDay, exp.cycleOffset || 0) : '';
+        const overrideKey = card ? `${card.id}_${cutISO}` : '';
+        const dueISO = card ? (appState.dueDateOverrides[overrideKey] || addDaysISO(cutISO, card.graceDays)) : '';
+        const mod = exp.type === 'msi' ? `MSI ${exp.msiCurrent}/${exp.msiMonths}` : exp.type.toUpperCase();
+        const owner = exp.forMom ? 'MAMA' : 'PROPIO';
+        const row = [
+          formatExcelDate(exp.date),
+          `"${card ? card.name : exp.cardId}"`,
+          `"${exp.concept.replace(/"/g, '""')}"`,
+          `"${owner}"`,
+          `"${mod}"`,
+          formatExcelDate(cutISO),
+          formatExcelDate(dueISO),
+          exp.amount.toFixed(2)
+        ];
+        lines.push(row.join(','));
+      });
+
+      const blob = new Blob(['\uFEFF' + lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `Control_Tarjetas_${getTodayISO()}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+      toggleBackupMenu();
+      showToast('Archivo CSV exportado para Excel.');
+    }
+
+    function exportJSON() {
+      const blob = new Blob([JSON.stringify(appState, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `Respaldo_TarjetasMX_${getTodayISO()}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      toggleBackupMenu();
+      showToast('Respaldo JSON descargado.');
+    }
+
+    function importJSON(event) {
+      const file = event.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = function(e) {
+        try {
+          const parsed = JSON.parse(e.target.result);
+          if (parsed && Array.isArray(parsed.cards) && Array.isArray(parsed.expenses)) {
+            appState = parsed;
+            saveState();
+            populateCardSelectors();
+            refreshAllViews();
+            showToast('Respaldo restaurado con éxito.');
+          } else {
+            showToast('El archivo JSON no tiene el formato válido.', 'error');
+          }
+        } catch (err) {
+          showToast('Error al leer el archivo JSON.', 'error');
+        }
+      };
+      reader.readAsText(file);
+      event.target.value = '';
+      toggleBackupMenu();
+    }
+
+    // Importación directa de archivos Excel (.xlsx, .xls, .csv) usando SheetJS
+    function importExcelFile(event) {
+      const file = event.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = function(e) {
+        try {
+          const data = new Uint8Array(e.target.result);
+          const workbook = XLSX.read(data, { type: 'array', cellDates: true });
+          const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
+          const rows = XLSX.utils.sheet_to_json(firstSheet, { defval: '' });
+
+          let importedCount = 0;
+          rows.forEach((row, idx) => {
+            const keys = Object.keys(row);
+            const dateKey = keys.find(k => k.toUpperCase().includes('FECHA'));
+            const conceptKey = keys.find(k => k.toUpperCase().includes('CONCEPTO') || k.toUpperCase().includes('DESCRIP'));
+            const amountKey = keys.find(k => k.toUpperCase().includes('IMPORTE') || k.toUpperCase().includes('MONTO'));
+            const cardKey = keys.find(k => k.toUpperCase().includes('TARJETA') || k.toUpperCase().includes('BANCO'));
+
+            const rawConcept = conceptKey ? String(row[conceptKey]).trim() : '';
+            const rawAmount = amountKey ? parseFloat(String(row[amountKey]).replace(/[^0-9.-]+/g, '')) : NaN;
+            if (!rawConcept || isNaN(rawAmount) || rawAmount <= 0) return;
+
+            let isoDate = getTodayISO();
+            if (dateKey && row[dateKey]) {
+              if (row[dateKey] instanceof Date && !isNaN(row[dateKey])) {
+                const dt = row[dateKey];
+                const y = dt.getFullYear() < 1950 ? dt.getFullYear() + 100 : dt.getFullYear();
+                isoDate = `${y}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+              }
+            }
+
+            let cardId = 'santander';
+            if (cardKey && row[cardKey]) {
+              const cText = String(row[cardKey]).toLowerCase();
+              if (cText.includes('joy')) cardId = 'joy_banamex';
+              else if (cText.includes('oro') && cText.includes('bbva')) cardId = 'bbva_oro';
+              else if (cText.includes('oro') || cText.includes('banamex')) cardId = 'oro_banamex';
+              else if (cText.includes('santander')) cardId = 'santander';
+            }
+
+            const msiMatch = rawConcept.match(/(\d+)\s*MSI/i);
+            const isMsi = Boolean(msiMatch);
+            const msiMonths = isMsi ? parseInt(msiMatch[1], 10) : 1;
+
+            appState.expenses.unshift({
+              id: `imp_${Date.now()}_${idx}`,
+              cardId,
+              date: isoDate,
+              concept: rawConcept,
+              amount: rawAmount,
+              type: isMsi ? 'msi' : 'contado',
+              msiMonths,
+              msiCurrent: 1,
+              forMom: false,
+              momPaid: false
+            });
+            importedCount++;
+          });
+
+          if (importedCount > 0) {
+            saveState();
+            refreshAllViews();
+            showToast(`Se importaron ${importedCount} movimientos desde Excel.`);
+          } else {
+            showToast('No se encontraron filas válidas (FECHA, CONCEPTO, IMPORTE).', 'error');
+          }
+        } catch (err) {
+          console.error(err);
+          showToast('No se pudo procesar el archivo Excel.', 'error');
+        }
+      };
+      reader.readAsArrayBuffer(file);
+      event.target.value = '';
+      toggleBackupMenu();
+    }
+
+    function askClearDemoData() {
+      document.getElementById('confirmClearModal').classList.remove('hidden');
+    }
+
+    function closeConfirmClearModal() {
+      document.getElementById('confirmClearModal').classList.add('hidden');
+    }
+
+    function confirmClearAllData() {
+      appState.isDemo = false;
+      appState.expenses = [];
+      appState.domiciliados = [];
+      appState.dueDateOverrides = {};
+      saveState();
+      closeConfirmClearModal();
+      refreshAllViews();
+      showToast('Todos los datos de ejemplo fueron borrados. ¡Listo para tus registros!');
+    }
+
+    // =========================================================================
+    // FECHA DE REFERENCIA Y ACTUALIZACIÓN GLOBAL
+    // =========================================================================
+    function onReferenceDateChange() {
+      const val = document.getElementById('referenceDateInput').value;
+      if (val) {
+        referenceDateStr = val;
+        refreshAllViews();
+      }
+    }
+
+    function resetReferenceDate() {
+      referenceDateStr = getTodayISO();
+      document.getElementById('referenceDateInput').value = referenceDateStr;
+      refreshAllViews();
+    }
+
+    function refreshAllViews() {
+      const banner = document.getElementById('demoBanner');
+      if (appState.isDemo && appState.expenses.length > 0) {
+        banner.classList.remove('hidden');
+      } else {
+        banner.classList.add('hidden');
+      }
+
+      renderCardsDashboard();
+      updateLiveCyclePreview();
+      renderMovementsTable();
+      renderMomSection();
+      renderRecurrentesAndMsi();
+    }
+
+    // Inicialización al cargar la página
+    window.onload = async function() {
+      loadState();
+      populateCardSelectors();
+
+      // Inicializar fecha de compra y referencia al día de hoy
+      const today = getTodayISO();
+      referenceDateStr = today;
+      document.getElementById('referenceDateInput').value = today;
+      document.getElementById('inputDate').value = today;
+
+      toggleTypeOptions();
+      refreshAllViews();
+
+      // Si hay credenciales de Supabase guardadas, sincronizar desde la nube
+      const synced = await initSupabaseFromSavedConfig();
+      if (synced) {
+        populateCardSelectors();
+        refreshAllViews();
+      }
+    };
+  </script>
+</body>
+</html>

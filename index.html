@@ -60,6 +60,53 @@
 </head>
 <body class="min-h-screen flex flex-col">
 
+  <!-- PANTALLA DE LOGIN PRIVADO (SUPABASE AUTH) -->
+  <div id="authLockScreen" class="hidden fixed inset-0 z-50 bg-slate-950/95 backdrop-blur-md flex items-center justify-center p-4">
+    <div class="bg-white rounded-3xl max-w-md w-full shadow-2xl border border-slate-200 overflow-hidden">
+      <div class="bg-slate-900 px-6 py-6 text-white text-center relative">
+        <div class="w-12 h-12 rounded-2xl bg-emerald-500/20 border border-emerald-400/30 text-emerald-400 flex items-center justify-center mx-auto mb-3">
+          <i class="fa-solid fa-shield-halved text-xl"></i>
+        </div>
+        <h2 class="text-lg font-extrabold tracking-tight">FinanzasMX — Acceso Privado</h2>
+        <p class="text-xs text-slate-400 mt-1">Inicia sesión con tu cuenta de Supabase para desbloquear tus tarjetas y movimientos.</p>
+      </div>
+
+      <form onsubmit="handleSupabaseLogin(event)" class="p-6 space-y-4">
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1">Correo electrónico</label>
+          <div class="relative">
+            <i class="fa-regular fa-envelope absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-xs"></i>
+            <input type="email" id="loginEmailInput" required placeholder="tu-correo@ejemplo.com" class="w-full pl-9 pr-3 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm font-medium text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-slate-900" />
+          </div>
+        </div>
+
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1">Contraseña</label>
+          <div class="relative">
+            <i class="fa-solid fa-lock absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-xs"></i>
+            <input type="password" id="loginPasswordInput" required placeholder="••••••••••••" class="w-full pl-9 pr-3 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm font-medium text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-slate-900" />
+          </div>
+        </div>
+
+        <div id="loginErrorBox" class="hidden p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-medium"></div>
+
+        <button type="submit" id="btnSubmitLogin" class="w-full py-3 px-4 bg-slate-900 hover:bg-slate-800 text-white font-bold text-sm rounded-xl shadow-md transition flex items-center justify-center gap-2 cursor-pointer">
+          <i class="fa-solid fa-right-to-bracket"></i>
+          <span>Iniciar Sesión</span>
+        </button>
+
+        <div class="pt-3 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-500">
+          <button type="button" onclick="openSupabaseModalFromLock()" class="hover:text-slate-900 font-semibold underline cursor-pointer">
+            Configurar URL / API Key
+          </button>
+          <button type="button" onclick="bypassLoginToLocalMode()" class="hover:text-slate-700 cursor-pointer">
+            Entrar en Modo Local (sin nube)
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <!-- Toast / Notificación flotante -->
   <div id="toastContainer" class="fixed bottom-5 right-5 z-50 flex flex-col gap-2 pointer-events-none"></div>
 
@@ -83,6 +130,12 @@
           <span id="supabaseStatusDot" class="w-2 h-2 rounded-full bg-slate-400"></span>
           <i class="fa-solid fa-cloud"></i>
           <span id="supabaseStatusText" class="hidden md:inline">Modo Local</span>
+        </button>
+
+        <!-- Botón Cerrar Sesión (visible cuando está autenticado en Supabase) -->
+        <button onclick="handleSupabaseLogout()" id="logoutBtn" class="hidden inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 transition cursor-pointer" title="Cerrar sesión y bloquear pantalla">
+          <i class="fa-solid fa-lock"></i>
+          <span class="hidden md:inline">Salir</span>
         </button>
 
         <button onclick="openConfigModal()" class="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 transition cursor-pointer" title="Configurar días de corte y pago">
@@ -668,16 +721,26 @@ CREATE TABLE IF NOT EXISTS public.tdc_ajustes_pago (
   due_date DATE NOT NULL
 );
 
--- Habilitar acceso público directo para tu app personal
+-- Blindar tablas con Row Level Security (Solo tu usuario autenticado)
 ALTER TABLE public.tdc_tarjetas ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.tdc_movimientos ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.tdc_domiciliados ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.tdc_ajustes_pago ENABLE ROW LEVEL SECURITY;
 
-CREATE POLICY "Acceso total tarjetas" ON public.tdc_tarjetas FOR ALL USING (true) WITH CHECK (true);
-CREATE POLICY "Acceso total movimientos" ON public.tdc_movimientos FOR ALL USING (true) WITH CHECK (true);
-CREATE POLICY "Acceso total domiciliados" ON public.tdc_domiciliados FOR ALL USING (true) WITH CHECK (true);
-CREATE POLICY "Acceso total ajustes" ON public.tdc_ajustes_pago FOR ALL USING (true) WITH CHECK (true);</textarea>
+DROP POLICY IF EXISTS "Acceso total tarjetas" ON public.tdc_tarjetas;
+DROP POLICY IF EXISTS "Acceso total movimientos" ON public.tdc_movimientos;
+DROP POLICY IF EXISTS "Acceso total domiciliados" ON public.tdc_domiciliados;
+DROP POLICY IF EXISTS "Acceso total ajustes" ON public.tdc_ajustes_pago;
+
+CREATE POLICY "Solo usuario autenticado tarjetas" ON public.tdc_tarjetas FOR ALL USING (auth.uid() IS NOT NULL) WITH CHECK (auth.uid() IS NOT NULL);
+CREATE POLICY "Solo usuario autenticado movimientos" ON public.tdc_movimientos FOR ALL USING (auth.uid() IS NOT NULL) WITH CHECK (auth.uid() IS NOT NULL);
+CREATE POLICY "Solo usuario autenticado domiciliados" ON public.tdc_domiciliados FOR ALL USING (auth.uid() IS NOT NULL) WITH CHECK (auth.uid() IS NOT NULL);
+CREATE POLICY "Solo usuario autenticado ajustes" ON public.tdc_ajustes_pago FOR ALL USING (auth.uid() IS NOT NULL) WITH CHECK (auth.uid() IS NOT NULL);
+
+REVOKE ALL ON ALL TABLES IN SCHEMA public FROM anon;
+GRANT USAGE ON SCHEMA public TO authenticated;
+GRANT ALL ON ALL TABLES IN SCHEMA public TO authenticated;
+GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO authenticated;</textarea>
         </div>
 
         <!-- Paso 2: Credenciales -->
@@ -839,18 +902,113 @@ CREATE POLICY "Acceso total ajustes" ON public.tdc_ajustes_pago FOR ALL USING (t
       const dot = document.getElementById('supabaseStatusDot');
       const txt = document.getElementById('supabaseStatusText');
       const pushBtn = document.getElementById('btnPushLocalSb');
+      const logoutBtn = document.getElementById('logoutBtn');
 
       if (connected) {
         btn.className = 'inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 transition cursor-pointer';
         dot.className = 'w-2 h-2 rounded-full bg-emerald-500 animate-pulse';
-        txt.textContent = labelText || 'Supabase Activo';
+        txt.textContent = labelText || 'Supabase Protegido';
         if (pushBtn) pushBtn.classList.remove('hidden');
+        if (logoutBtn) logoutBtn.classList.remove('hidden');
       } else {
         btn.className = 'inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 transition cursor-pointer';
         dot.className = 'w-2 h-2 rounded-full bg-slate-400';
         txt.textContent = labelText || 'Modo Local';
         if (pushBtn) pushBtn.classList.add('hidden');
+        if (logoutBtn) logoutBtn.classList.add('hidden');
       }
+    }
+
+    function showAuthLockScreen(prefillEmail = '') {
+      const lock = document.getElementById('authLockScreen');
+      if (!lock) return;
+      if (prefillEmail) document.getElementById('loginEmailInput').value = prefillEmail;
+      document.getElementById('loginErrorBox').classList.add('hidden');
+      lock.classList.remove('hidden');
+    }
+
+    function hideAuthLockScreen() {
+      const lock = document.getElementById('authLockScreen');
+      if (lock) lock.classList.add('hidden');
+    }
+
+    function openSupabaseModalFromLock() {
+      openSupabaseModal();
+    }
+
+    function bypassLoginToLocalMode() {
+      hideAuthLockScreen();
+      updateSupabaseUIStatus(false, 'Modo Local');
+      showToast('Entraste en Modo Local (sin sincronización en nube).', 'info');
+    }
+
+    async function handleSupabaseLogin(e) {
+      e.preventDefault();
+      const email = document.getElementById('loginEmailInput').value.trim();
+      const password = document.getElementById('loginPasswordInput').value;
+      const errBox = document.getElementById('loginErrorBox');
+      const btn = document.getElementById('btnSubmitLogin');
+
+      errBox.classList.add('hidden');
+
+      let cfg = {};
+      try {
+        cfg = JSON.parse(localStorage.getItem(SB_CONFIG_KEY) || '{}');
+      } catch (err) {}
+
+      const cleanUrl = normalizeSupabaseUrl(cfg.url);
+      if (!cleanUrl || !cfg.anonKey) {
+        errBox.textContent = 'Primero configura tu Project URL y Publishable Key en el enlace de abajo.';
+        errBox.classList.remove('hidden');
+        return;
+      }
+
+      btn.disabled = true;
+      btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i><span>Verificando...</span>';
+
+      try {
+        if (!sbClient) {
+          sbClient = createSupabaseClientCompat(cleanUrl, cfg.anonKey);
+        }
+
+        const { data, error } = await sbClient.auth.signInWithPassword({ email, password });
+        if (error) throw error;
+
+        localStorage.setItem(SB_CONFIG_KEY, JSON.stringify({ ...cfg, url: cleanUrl, lastEmail: email }));
+        updateSupabaseUIStatus(true, 'Supabase Protegido');
+
+        const loaded = await pullFromSupabase();
+        if (!loaded && appState.expenses.length > 0) {
+          await pushLocalDataToSupabase(true);
+        }
+
+        populateCardSelectors();
+        refreshAllViews();
+        hideAuthLockScreen();
+        document.getElementById('loginPasswordInput').value = '';
+        showToast(`Bienvenido, ${data.user.email}`);
+      } catch (err) {
+        console.error('Error login Supabase:', err);
+        errBox.textContent = err && err.message ? err.message : 'Correo o contraseña incorrectos.';
+        errBox.classList.remove('hidden');
+      } finally {
+        btn.disabled = false;
+        btn.innerHTML = '<i class="fa-solid fa-right-to-bracket"></i><span>Iniciar Sesión</span>';
+      }
+    }
+
+    async function handleSupabaseLogout() {
+      try {
+        if (sbClient) await sbClient.auth.signOut();
+      } catch (e) {}
+      isCloudConnected = false;
+      updateSupabaseUIStatus(false, 'Bloqueado');
+      let lastEmail = '';
+      try {
+        lastEmail = JSON.parse(localStorage.getItem(SB_CONFIG_KEY) || '{}').lastEmail || '';
+      } catch (e) {}
+      showAuthLockScreen(lastEmail);
+      showToast('Sesión cerrada y pantalla bloqueada.', 'info');
     }
 
     function openSupabaseModal() {
@@ -883,11 +1041,21 @@ CREATE POLICY "Acceso total ajustes" ON public.tdc_ajustes_pago FOR ALL USING (t
         if (!cleanUrl || !cfg.anonKey || !window.supabase) return false;
 
         sbClient = createSupabaseClientCompat(cleanUrl, cfg.anonKey);
-        const loaded = await pullFromSupabase();
-        if (loaded) {
-          updateSupabaseUIStatus(true, 'Supabase Nube');
-          return true;
+
+        // Verificar si ya hay una sesión autenticada activa
+        const { data: sessionData } = await sbClient.auth.getSession();
+        if (sessionData && sessionData.session) {
+          const loaded = await pullFromSupabase();
+          if (loaded) {
+            updateSupabaseUIStatus(true, 'Supabase Protegido');
+            hideAuthLockScreen();
+            return true;
+          }
         }
+
+        // Si existe configuración de Supabase pero no hay sesión activa, pedir Login
+        showAuthLockScreen(cfg.lastEmail || '');
+        return false;
       } catch (err) {
         console.error('Error inicializando Supabase:', err);
       }
@@ -898,8 +1066,8 @@ CREATE POLICY "Acceso total ajustes" ON public.tdc_ajustes_pago FOR ALL USING (t
     function createSupabaseClientCompat(url, key) {
       const options = {
         auth: {
-          persistSession: false,
-          autoRefreshToken: false
+          persistSession: true,
+          autoRefreshToken: true
         },
         global: {
           headers: {
@@ -935,17 +1103,32 @@ CREATE POLICY "Acceso total ajustes" ON public.tdc_ajustes_pago FOR ALL USING (t
       const btn = document.getElementById('btnConnectSb');
       btn.disabled = true;
       btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Conectando...';
-      setSbModalFeedback('Verificando conexión con PostgreSQL en Supabase...', 'info');
+      setSbModalFeedback('Verificando credenciales de Supabase...', 'info');
 
       try {
+        let prevCfg = {};
+        try { prevCfg = JSON.parse(localStorage.getItem(SB_CONFIG_KEY) || '{}'); } catch (e) {}
+
         sbClient = createSupabaseClientCompat(url, anonKey);
+        localStorage.setItem(SB_CONFIG_KEY, JSON.stringify({ ...prevCfg, url, anonKey }));
+
+        // Verificar si ya hay sesión iniciada
+        const { data: sessionData } = await sbClient.auth.getSession();
+        if (!sessionData || !sessionData.session) {
+          setSbModalFeedback('Credenciales guardadas. Ahora inicia sesión con tu correo y contraseña.', 'success');
+          setTimeout(() => {
+            closeSupabaseModal();
+            showAuthLockScreen(prevCfg.lastEmail || '');
+          }, 500);
+          return;
+        }
+
         const { data: cardsData, error } = await sbClient.from('tdc_tarjetas').select('*');
         if (error) {
           throw new Error(error.message || 'Error de permisos o tabla no encontrada');
         }
 
-        localStorage.setItem(SB_CONFIG_KEY, JSON.stringify({ url, anonKey }));
-        updateSupabaseUIStatus(true, 'Supabase Nube');
+        updateSupabaseUIStatus(true, 'Supabase Protegido');
 
         if (!cardsData || cardsData.length === 0) {
           setSbModalFeedback('Conexión exitosa. Subiendo tus tarjetas y movimientos iniciales a la nube...', 'info');

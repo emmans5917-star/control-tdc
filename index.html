@@ -868,7 +868,7 @@ CREATE POLICY "Acceso total ajustes" ON public.tdc_ajustes_pago FOR ALL USING (t
         const cfg = JSON.parse(rawCfg);
         if (!cfg.url || !cfg.anonKey || !window.supabase) return false;
 
-        sbClient = window.supabase.createClient(cfg.url, cfg.anonKey);
+        sbClient = createSupabaseClientCompat(cfg.url, cfg.anonKey);
         const loaded = await pullFromSupabase();
         if (loaded) {
           updateSupabaseUIStatus(true, 'Supabase Nube');
@@ -881,20 +881,43 @@ CREATE POLICY "Acceso total ajustes" ON public.tdc_ajustes_pago FOR ALL USING (t
       return false;
     }
 
+    // Compatible tanto con llaves clásicas (eyJ...) como con nuevas Publishable Keys (sb_publishable_...)
+    function createSupabaseClientCompat(url, key) {
+      const options = {
+        auth: {
+          persistSession: false,
+          autoRefreshToken: false
+        },
+        global: {
+          headers: {
+            apikey: key
+          }
+        }
+      };
+      return window.supabase.createClient(url, key, options);
+    }
+
     async function connectAndSaveSupabase() {
-      const url = document.getElementById('sbUrlInput').value.trim();
+      const url = document.getElementById('sbUrlInput').value.trim().replace(/\/+$/, '');
       const anonKey = document.getElementById('sbKeyInput').value.trim();
 
       if (!url || !anonKey) {
-        showToast('Ingresa la URL y la Anon Key de tu proyecto Supabase.', 'error');
+        showToast('Ingresa la URL y la Publishable / Anon Key de tu proyecto Supabase.', 'error');
+        return;
+      }
+
+      if (!url.startsWith('https://') || !url.includes('.supabase.co')) {
+        showToast('La Project URL debe verse como: https://xxxxx.supabase.co', 'error');
         return;
       }
 
       try {
-        sbClient = window.supabase.createClient(url, anonKey);
+        sbClient = createSupabaseClientCompat(url, anonKey);
         // Probar conexión consultando la tabla tdc_tarjetas
         const { data: cardsData, error } = await sbClient.from('tdc_tarjetas').select('*');
-        if (error) throw error;
+        if (error) {
+          throw new Error(error.message || 'Error de permisos o tabla no encontrada');
+        }
 
         localStorage.setItem(SB_CONFIG_KEY, JSON.stringify({ url, anonKey }));
         updateSupabaseUIStatus(true, 'Supabase Nube');
@@ -911,8 +934,9 @@ CREATE POLICY "Acceso total ajustes" ON public.tdc_ajustes_pago FOR ALL USING (t
         closeSupabaseModal();
         showToast('¡Conectado y sincronizado con Supabase!');
       } catch (err) {
-        console.error(err);
-        showToast('Error al conectar: verifica las credenciales y haber ejecutado el Script SQL.', 'error');
+        console.error('Detalle error Supabase:', err);
+        const msg = err && err.message ? err.message : 'Verifica las credenciales y el Script SQL';
+        showToast(`No conectó: ${msg}`, 'error');
       }
     }
 
@@ -1108,1219 +1132,123 @@ CREATE POLICY "Acceso total ajustes" ON public.tdc_ajustes_pago FOR ALL USING (t
     }
 
     // =========================================================================
-    // NOTIFICACIONES (TOAST)
+    // UTILIDADES DE FECHAS, CICLOS BANCARIOS Y MONEDA
     // =========================================================================
-    function showToast(message, type = 'success') {
-      const container = document.getElementById('toastContainer');
-      const toast = document.createElement('div');
-      const colors = type === 'error'
-        ? 'bg-rose-600 text-white'
-        : type === 'info'
-          ? 'bg-slate-800 text-white'
-          : 'bg-emerald-600 text-white';
+    const MONTHS_ES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
 
-      const icon = type === 'error'
-        ? 'fa-circle-exclamation'
-        : type === 'info'
-          ? 'fa-circle-info'
-          : 'fa-circle-check';
-
-      toast.className = `${colors} px-4 py-2.5 rounded-xl shadow-lg text-xs font-semibold flex items-center gap-2 pointer-events-auto transition-all duration-300 translate-y-2 opacity-0`;
-      toast.innerHTML = `<i class="fa-solid ${icon}"></i><span>${message}</span>`;
-      container.appendChild(toast);
-
-      requestAnimationFrame(() => {
-        toast.classList.remove('translate-y-2', 'opacity-0');
-      });
-
-      setTimeout(() => {
-        toast.classList.add('opacity-0', 'translate-y-2');
-        setTimeout(() => toast.remove(), 300);
-      }, 3000);
+    function formatCurrency(val) {
+      const num = Number(val) || 0;
+      return '$' + num.toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     }
 
-    // =========================================================================
-    // RENDERIZADO DE LAS 4 TARJETAS DEL DASHBOARD
-    // =========================================================================
-    function renderCardsDashboard() {
-      const grid = document.getElementById('cardsGrid');
-      const selectedFilterCard = document.getElementById('filterCard').value;
-
-      grid.innerHTML = appState.cards.map(card => {
-        const cycle = getCardCycleInfo(card, referenceDateStr);
-
-        // Calcular acumulado del corte actual
-        let currentCycleTotal = 0;
-        let futureMsiRemaining = 0;
-
-        appState.expenses.forEach(exp => {
-          if (exp.cardId !== card.id) return;
-          const evalCurrent = getExpenseAmountForCycle(exp, cycle.currentCutISO, card.cutDay);
-          if (evalCurrent.applies) {
-            currentCycleTotal += evalCurrent.amount;
-          }
-
-          // Calcular deuda total pendiente en MSI (incluyendo corte actual y futuros)
-          if (exp.type === 'msi') {
-            const totalMonths = parseInt(exp.msiMonths, 10) || 1;
-            const startInstallment = parseInt(exp.msiCurrent, 10) || 1;
-            const monthly = exp.amount / totalMonths;
-            const firstCutISO = getCycleCutDateForDate(exp.date, card.cutDay, exp.cycleOffset || 0);
-            const dFirst = parseISO(firstCutISO);
-            const dCurr = parseISO(cycle.currentCutISO);
-            const monthsPassedSinceFirst = (dCurr.getFullYear() - dFirst.getFullYear()) * 12 + (dCurr.getMonth() - dFirst.getMonth());
-            const currentInstallmentNum = startInstallment + Math.max(0, monthsPassedSinceFirst);
-            const remainingInstallments = Math.max(0, totalMonths - currentInstallmentNum + 1);
-            futureMsiRemaining += remainingInstallments * monthly;
-          }
-        });
-
-        // Verificar si hay domiciliados activos de esta tarjeta que aún no se han cargado en este ciclo
-        const pendingDomCount = appState.domiciliados.filter(dom => {
-          if (!dom.active || dom.cardId !== card.id) return false;
-          // Revisar si ya existe un gasto con mismo concepto en este ciclo
-          const alreadyExists = appState.expenses.some(exp =>
-            exp.cardId === card.id &&
-            exp.concept.toUpperCase() === dom.concept.toUpperCase() &&
-            getCycleCutDateForDate(exp.date, card.cutDay, exp.cycleOffset || 0) === cycle.currentCutISO
-          );
-          return !alreadyExists;
-        }).length;
-
-        // Etiqueta de días restantes al corte
-        let cutStatusText = '';
-        let cutStatusClass = 'bg-white/20 text-white';
-        if (cycle.daysToCut === 0) {
-          cutStatusText = '¡Corta HOY!';
-          cutStatusClass = 'bg-amber-300 text-slate-900 font-extrabold';
-        } else if (cycle.daysToCut > 0 && cycle.daysToCut <= 4) {
-          cutStatusText = `Corta en ${cycle.daysToCut} día${cycle.daysToCut > 1 ? 's' : ''}`;
-          cutStatusClass = 'bg-rose-500 text-white font-bold';
-        } else if (cycle.daysToCut >= 25) {
-          cutStatusText = `Recién cortó (${cycle.daysToCut}d)`;
-          cutStatusClass = 'bg-emerald-400 text-slate-950 font-bold';
-        } else {
-          cutStatusText = `Faltan ${cycle.daysToCut} días`;
-        }
-
-        const isSelected = selectedFilterCard === card.id;
-
-        return `
-          <div onclick="quickFilterByCard('${card.id}')" class="card-hover cursor-pointer rounded-2xl bg-gradient-to-br ${card.gradient} text-white p-4 shadow-md relative overflow-hidden flex flex-col justify-between ${isSelected ? 'ring-4 ring-slate-900/40' : ''}">
-            <!-- Decoración sutil de tarjeta -->
-            <div class="absolute -right-6 -top-6 w-28 h-28 rounded-full bg-white/10 pointer-events-none"></div>
-            <div class="absolute -left-6 -bottom-8 w-24 h-24 rounded-full bg-black/10 pointer-events-none"></div>
-
-            <!-- Cabecera Tarjeta -->
-            <div class="flex items-start justify-between gap-2 relative z-10">
-              <div>
-                <span class="text-[10px] uppercase tracking-widest text-white/75 font-semibold block">${card.bank}</span>
-                <h3 class="text-base font-extrabold tracking-tight flex items-center gap-1.5">
-                  ${card.name}
-                  ${isSelected ? '<i class="fa-solid fa-filter text-xs text-emerald-300" title="Filtrada en tabla"></i>' : ''}
-                </h3>
-              </div>
-              <span class="px-2.5 py-1 rounded-full text-[11px] ${cutStatusClass} whitespace-nowrap shadow-xs">
-                ${cutStatusText}
-              </span>
-            </div>
-
-            <!-- Monto Acumulado al Corte Actual -->
-            <div class="my-3.5 relative z-10">
-              <span class="text-[11px] text-white/80 block">Acumulado al corte (${formatExcelDate(cycle.currentCutISO)}):</span>
-              <div class="text-2xl font-extrabold tracking-tight mt-0.5">${formatCurrency(currentCycleTotal)}</div>
-              ${pendingDomCount > 0 ? `
-                <div class="mt-1 inline-flex items-center gap-1 text-[10px] bg-black/25 px-2 py-0.5 rounded-md text-amber-200">
-                  <i class="fa-solid fa-clock"></i> +${pendingDomCount} domiciliado(s) pendiente(s) este mes
-                </div>
-              ` : ''}
-            </div>
-
-            <!-- Fechas de Corte y Fecha Límite de Pago -->
-            <div class="bg-black/25 backdrop-blur-xs rounded-xl p-2.5 space-y-1.5 text-xs relative z-10">
-              <div class="flex items-center justify-between">
-                <span class="text-white/75">Día de corte:</span>
-                <span class="font-bold">Día ${card.cutDay} (${formatExcelDate(cycle.currentCutISO)})</span>
-              </div>
-              <div class="flex items-center justify-between gap-1">
-                <span class="text-white/75">Fecha límite (+${card.graceDays}d):</span>
-                <div class="flex items-center gap-1.5">
-                  <span class="font-bold ${cycle.isOverridden ? 'text-amber-300 underline decoration-dotted' : 'text-emerald-300'}">
-                    ${formatExcelDate(cycle.dueISO)}
-                  </span>
-                  <button type="button" onclick="event.stopPropagation(); openDueDateModal('${card.id}', '${cycle.currentCutISO}', '${cycle.dueISO}')" class="w-5 h-5 rounded-md bg-white/15 hover:bg-white/30 flex items-center justify-center text-[10px] transition cursor-pointer" title="Ajustar manualmente si cae en fin de semana o día inhábil">
-                    <i class="fa-solid fa-pen"></i>
-                  </button>
-                </div>
-              </div>
-              ${futureMsiRemaining > 0 ? `
-                <div class="pt-1 border-t border-white/10 flex items-center justify-between text-[11px] text-white/80">
-                  <span>Saldo total MSI:</span>
-                  <span class="font-semibold">${formatCurrency(futureMsiRemaining)}</span>
-                </div>
-              ` : ''}
-            </div>
-          </div>
-        `;
-      }).join('');
+    function getTodayISO() {
+      const now = new Date();
+      return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
     }
 
-    function quickFilterByCard(cardId) {
-      const select = document.getElementById('filterCard');
-      select.value = select.value === cardId ? 'all' : cardId;
-      renderCardsDashboard();
-      renderMovementsTable();
+    function parseISO(isoStr) {
+      if (!isoStr) return new Date();
+      const [y, m, d] = isoStr.split('-').map(Number);
+      return new Date(y, (m || 1) - 1, d || 1);
     }
 
-    // =========================================================================
-    // FORMULARIO DE REGISTRO Y EDICIÓN DE GASTOS
-    // =========================================================================
-    function populateCardSelectors() {
-      const optionsHtml = appState.cards.map(c =>
-        `<option value="${c.id}">${c.name} (Corte día ${c.cutDay})</option>`
-      ).join('');
-
-      document.getElementById('inputCard').innerHTML = optionsHtml;
-      document.getElementById('domCardSelect').innerHTML = optionsHtml;
-
-      const filterSelect = document.getElementById('filterCard');
-      const currentVal = filterSelect.value || 'all';
-      filterSelect.innerHTML = `<option value="all">Todas las tarjetas (4)</option>` +
-        appState.cards.map(c => `<option value="${c.id}">${c.name}</option>`).join('');
-      filterSelect.value = currentVal;
+    function toISO(dateObj) {
+      return `${dateObj.getFullYear()}-${String(dateObj.getMonth() + 1).padStart(2, '0')}-${String(dateObj.getDate()).padStart(2, '0')}`;
     }
 
-    function updateLiveCyclePreview() {
-      const cardId = document.getElementById('inputCard').value;
-      const dateISO = document.getElementById('inputDate').value;
-      const badge = document.getElementById('liveCycleBadge');
-
-      const card = appState.cards.find(c => c.id === cardId);
-      if (!card || !dateISO) return;
-
-      const cutISO = getCycleCutDateForDate(dateISO, card.cutDay, 0);
-      const overrideKey = `${card.id}_${cutISO}`;
-      const dueISO = appState.dueDateOverrides[overrideKey] || addDaysISO(cutISO, card.graceDays);
-      const isSameAsCutDay = parseISO(dateISO).getDate() === card.cutDay;
-
-      badge.innerHTML = `
-        <i class="fa-regular fa-calendar-check text-indigo-600"></i>
-        <span>Entra al corte: <strong class="text-slate-900">${formatExcelDate(cutISO)}</strong>${isSameAsCutDay ? ' <span class="text-amber-700 font-semibold">(mismo día de corte → sig. ciclo)</span>' : ''} · Pagar antes del <strong class="text-emerald-700">${formatExcelDate(dueISO)}</strong></span>
-      `;
+    function buildClampedDateISO(year, monthZeroIndexed, day) {
+      const targetYear = year + Math.floor(monthZeroIndexed / 12);
+      const targetMonth = ((monthZeroIndexed % 12) + 12) % 12;
+      const maxDayInMonth = new Date(targetYear, targetMonth + 1, 0).getDate();
+      const clampedDay = Math.min(day, maxDayInMonth);
+      return `${targetYear}-${String(targetMonth + 1).padStart(2, '0')}-${String(clampedDay).padStart(2, '0')}`;
     }
 
-    function toggleTypeOptions() {
-      const type = document.getElementById('inputType').value;
-      const msiBox = document.getElementById('msiOptionsBox');
-      const domBox = document.getElementById('domiciliadoOptionsBox');
-      const spacerBox = document.getElementById('contadoSpacerBox');
+    function addDaysISO(isoStr, days) {
+      const dt = parseISO(isoStr);
+      dt.setDate(dt.getDate() + Number(days || 0));
+      return toISO(dt);
+    }
 
-      msiBox.classList.add('hidden');
-      domBox.classList.add('hidden');
-      spacerBox.classList.add('hidden');
+    function formatExcelDate(isoStr) {
+      if (!isoStr) return '-';
+      const dt = parseISO(isoStr);
+      const dd = String(dt.getDate()).padStart(2, '0');
+      const mmm = MONTHS_ES[dt.getMonth()] || '';
+      const yy = String(dt.getFullYear()).slice(-2);
+      return `${dd}-${mmm}-${yy}`;
+    }
 
-      if (type === 'msi') {
-        msiBox.classList.remove('hidden');
-        updateMsiCalculation();
-      } else if (type === 'domiciliado') {
-        domBox.classList.remove('hidden');
-      } else {
-        spacerBox.classList.remove('hidden');
+    // Regla bancaria: si compraDay >= cutDay (ej. compra el mismo día de corte en madrugada), pasa al corte del siguiente mes
+    function getCycleCutDateForDate(purchaseISO, cutDay, cycleOffset = 0) {
+      const dt = parseISO(purchaseISO);
+      let year = dt.getFullYear();
+      let month = dt.getMonth();
+      if (dt.getDate() >= cutDay) {
+        month += 1;
       }
+      month += Number(cycleOffset || 0);
+      return buildClampedDateISO(year, month, cutDay);
     }
 
-    function updateMsiCalculation() {
-      const amount = parseFloat(document.getElementById('inputAmount').value) || 0;
-      const months = parseInt(document.getElementById('inputMsiMonths').value, 10) || 1;
-      const monthly = amount / months;
-      document.getElementById('msiMonthlyPreview').textContent = `${formatCurrency(monthly)}/m`;
-    }
+    function getCardCycleInfo(card, refISO) {
+      const refDt = parseISO(refISO || getTodayISO());
+      let cutYear = refDt.getFullYear();
+      let cutMonth = refDt.getMonth();
 
-    function handleSaveExpense(e) {
-      e.preventDefault();
-
-      const editId = document.getElementById('editExpenseId').value;
-      const cardId = document.getElementById('inputCard').value;
-      const date = document.getElementById('inputDate').value;
-      const concept = document.getElementById('inputConcept').value.trim();
-      const amount = parseFloat(document.getElementById('inputAmount').value);
-      const type = document.getElementById('inputType').value;
-      const msiMonths = type === 'msi' ? parseInt(document.getElementById('inputMsiMonths').value, 10) : 1;
-      const msiCurrent = type === 'msi' ? parseInt(document.getElementById('inputMsiCurrent').value, 10) : 1;
-      const forMom = document.getElementById('inputForMom').checked;
-
-      if (!concept || isNaN(amount) || amount <= 0) {
-        showToast('Por favor ingresa un concepto e importe válido.', 'error');
-        return;
+      if (refDt.getDate() >= card.cutDay) {
+        cutMonth += 1;
       }
 
-      if (editId) {
-        const idx = appState.expenses.findIndex(x => x.id === editId);
-        if (idx !== -1) {
-          appState.expenses[idx] = {
-            ...appState.expenses[idx],
-            cardId,
-            date,
-            concept,
-            amount,
-            type,
-            msiMonths,
-            msiCurrent,
-            forMom
-          };
-          showToast('Movimiento actualizado correctamente.');
-        }
-        cancelEditExpense();
-      } else {
-        const newExpense = {
-          id: 'exp_' + Date.now(),
-          cardId,
-          date,
-          concept,
-          amount,
-          type,
-          msiMonths,
-          msiCurrent,
-          forMom,
-          momPaid: false
+      const currentCutISO = buildClampedDateISO(cutYear, cutMonth, card.cutDay);
+      const nextCutISO = buildClampedDateISO(cutYear, cutMonth + 1, card.cutDay);
+      const prevCutISO = buildClampedDateISO(cutYear, cutMonth - 1, card.cutDay);
+
+      const overrideKey = `${card.id}_${currentCutISO}`;
+      const isOverridden = Boolean(appState.dueDateOverrides[overrideKey]);
+      const dueISO = appState.dueDateOverrides[overrideKey] || addDaysISO(currentCutISO, card.graceDays);
+
+      const diffMs = parseISO(currentCutISO).getTime() - refDt.getTime();
+      const daysToCut = Math.round(diffMs / (1000 * 60 * 60 * 24));
+
+      return {
+        currentCutISO,
+        nextCutISO,
+        prevCutISO,
+        dueISO,
+        isOverridden,
+        daysToCut
+      };
+    }
+
+    function getExpenseAmountForCycle(exp, targetCutISO, cutDay) {
+      const firstCutISO = getCycleCutDateForDate(exp.date, cutDay, exp.cycleOffset || 0);
+
+      if (exp.type !== 'msi') {
+        const applies = firstCutISO === targetCutISO;
+        return {
+          applies,
+          amount: applies ? exp.amount : 0,
+          installmentLabel: exp.type === 'domiciliado' ? 'Domiciliado' : 'Contado'
         };
-        appState.expenses.unshift(newExpense);
-
-        // Si marcó domiciliado, registrar en plantilla recurrente si no existe
-        if (type === 'domiciliado') {
-          const dayOfMonth = parseISO(date).getDate();
-          const existsDom = appState.domiciliados.some(
-            d => d.cardId === cardId && d.concept.toUpperCase() === concept.toUpperCase()
-          );
-          if (!existsDom) {
-            appState.domiciliados.push({
-              id: 'dom_' + Date.now(),
-              cardId,
-              concept,
-              dayOfMonth,
-              amount,
-              active: true
-            });
-          }
-        }
-
-        showToast(forMom ? 'Compra para Mamá registrada en su apartado y en el corte.' : 'Gasto registrado y asignado a su corte.');
       }
 
-      // Limpiar campos del formulario manteniendo tarjeta y fecha
-      document.getElementById('inputConcept').value = '';
-      document.getElementById('inputAmount').value = '';
-      document.getElementById('inputType').value = 'contado';
-      document.getElementById('inputForMom').checked = false;
-      toggleTypeOptions();
+      const totalMonths = parseInt(exp.msiMonths, 10) || 1;
+      const startInstallment = parseInt(exp.msiCurrent, 10) || 1;
+      const dFirst = parseISO(firstCutISO);
+      const dTarget = parseISO(targetCutISO);
+      const monthsDiff = (dTarget.getFullYear() - dFirst.getFullYear()) * 12 + (dTarget.getMonth() - dFirst.getMonth());
+      const installmentNum = startInstallment + monthsDiff;
 
-      saveState();
-      refreshAllViews();
-    }
-
-    function startEditExpense(id) {
-      const exp = appState.expenses.find(x => x.id === id);
-      if (!exp) return;
-
-      document.getElementById('editExpenseId').value = exp.id;
-      document.getElementById('inputCard').value = exp.cardId;
-      document.getElementById('inputDate').value = exp.date;
-      document.getElementById('inputConcept').value = exp.concept;
-      document.getElementById('inputAmount').value = exp.amount;
-      document.getElementById('inputType').value = exp.type;
-      document.getElementById('inputForMom').checked = Boolean(exp.forMom);
-
-      toggleTypeOptions();
-      if (exp.type === 'msi') {
-        document.getElementById('inputMsiMonths').value = exp.msiMonths;
-        document.getElementById('inputMsiCurrent').value = exp.msiCurrent;
-        updateMsiCalculation();
+      if (monthsDiff >= 0 && installmentNum >= startInstallment && installmentNum <= totalMonths) {
+        return {
+          applies: true,
+          amount: exp.amount / totalMonths,
+          installmentLabel: `MSI ${installmentNum}/${totalMonths} (Total ${formatCurrency(exp.amount)})`
+        };
       }
 
-      document.getElementById('formTitle').textContent = 'Editando Movimiento';
-      document.getElementById('submitExpenseBtn').innerHTML = '<i class="fa-solid fa-floppy-disk"></i><span>Guardar Cambios</span>';
-      document.getElementById('cancelEditBtn').classList.remove('hidden');
-
-      updateLiveCyclePreview();
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-    }
-
-    function cancelEditExpense() {
-      document.getElementById('editExpenseId').value = '';
-      document.getElementById('inputConcept').value = '';
-      document.getElementById('inputAmount').value = '';
-      document.getElementById('inputType').value = 'contado';
-      document.getElementById('inputForMom').checked = false;
-      toggleTypeOptions();
-
-      document.getElementById('formTitle').textContent = 'Registrar Nuevo Movimiento';
-      document.getElementById('submitExpenseBtn').innerHTML = '<i class="fa-solid fa-check"></i><span>Agregar Gasto</span>';
-      document.getElementById('cancelEditBtn').classList.add('hidden');
-      updateLiveCyclePreview();
-    }
-
-    function deleteExpense(id) {
-      appState.expenses = appState.expenses.filter(x => x.id !== id);
-      saveState();
-      refreshAllViews();
-      showToast('Movimiento eliminado.', 'info');
-    }
-
-    function shiftExpenseCycle(id, delta) {
-      const exp = appState.expenses.find(x => x.id === id);
-      if (!exp) return;
-      exp.cycleOffset = (exp.cycleOffset || 0) + delta;
-      saveState();
-      refreshAllViews();
-      const card = appState.cards.find(c => c.id === exp.cardId);
-      const newCut = card ? getCycleCutDateForDate(exp.date, card.cutDay, exp.cycleOffset) : '';
-      showToast(`Movimiento recorrido al corte ${formatExcelDate(newCut)}.`, 'info');
-    }
-
-    function openNewMomExpenseForm() {
-      cancelEditExpense();
-      document.getElementById('inputForMom').checked = true;
-      document.getElementById('inputCard').value = 'joy_banamex';
-      updateLiveCyclePreview();
-      document.getElementById('inputConcept').focus();
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-      showToast('Modo "Compra para Mamá" activado en el formulario.', 'info');
-    }
-
-    function toggleMomPaidStatus(id) {
-      const exp = appState.expenses.find(x => x.id === id);
-      if (!exp) return;
-      exp.momPaid = !exp.momPaid;
-      saveState();
-      refreshAllViews();
-      showToast(exp.momPaid ? 'Marcado como pagado por Mamá.' : 'Marcado como pendiente de reembolso.', 'info');
-    }
-
-    // =========================================================================
-    // TABLA DE MOVIMIENTOS LIMPIA (SIN COLORES EN CELDAS) + FILTROS
-    // =========================================================================
-    function renderMovementsTable() {
-      const tbody = document.getElementById('movementsTableBody');
-      const filterCard = document.getElementById('filterCard').value;
-      const filterCycle = document.getElementById('filterCycle').value;
-      const filterOwner = document.getElementById('filterOwner').value;
-      const filterType = document.getElementById('filterType').value;
-      const search = document.getElementById('filterSearch').value.trim().toUpperCase();
-
-      const rows = [];
-
-      appState.expenses.forEach(exp => {
-        if (filterCard !== 'all' && exp.cardId !== filterCard) return;
-        if (filterOwner === 'mom' && !exp.forMom) return;
-        if (filterOwner === 'mine' && exp.forMom) return;
-        if (filterType !== 'all' && exp.type !== filterType) return;
-        if (search && !exp.concept.toUpperCase().includes(search)) return;
-
-        const card = appState.cards.find(c => c.id === exp.cardId);
-        if (!card) return;
-
-        const cycleInfo = getCardCycleInfo(card, referenceDateStr);
-
-        if (filterCycle === 'all') {
-          const firstCutISO = getCycleCutDateForDate(exp.date, card.cutDay, exp.cycleOffset || 0);
-          const displayAmount = exp.type === 'msi' ? (exp.amount / exp.msiMonths) : exp.amount;
-          const modLabel = exp.type === 'msi'
-            ? `MSI ${exp.msiCurrent}/${exp.msiMonths} (Total ${formatCurrency(exp.amount)})`
-            : exp.type === 'domiciliado'
-              ? 'Domiciliado'
-              : 'Contado';
-
-          rows.push({
-            exp,
-            card,
-            assignedCutISO: firstCutISO,
-            displayAmount,
-            modLabel
-          });
-        } else {
-          const targetCutISO = filterCycle === 'current'
-            ? cycleInfo.currentCutISO
-            : filterCycle === 'next'
-              ? cycleInfo.nextCutISO
-              : cycleInfo.prevCutISO;
-
-          const evalRes = getExpenseAmountForCycle(exp, targetCutISO, card.cutDay);
-          if (evalRes.applies) {
-            rows.push({
-              exp,
-              card,
-              assignedCutISO: targetCutISO,
-              displayAmount: evalRes.amount,
-              modLabel: evalRes.installmentLabel
-            });
-          }
-        }
-      });
-
-      // Ordenar por fecha ascendente
-      rows.sort((a, b) => a.exp.date.localeCompare(b.exp.date));
-
-      let totalSum = 0;
-
-      if (rows.length === 0) {
-        tbody.innerHTML = `
-          <tr>
-            <td colspan="8" class="py-10 px-4 text-center text-slate-500">
-              <i class="fa-regular fa-folder-open text-2xl mb-2 block text-slate-300"></i>
-              No hay movimientos que coincidan con los filtros seleccionados.
-            </td>
-          </tr>
-        `;
-      } else {
-        tbody.innerHTML = rows.map(({ exp, card, assignedCutISO, displayAmount, modLabel }) => {
-          totalSum += displayAmount;
-
-          const overrideKey = `${card.id}_${assignedCutISO}`;
-          const assignedDueISO = appState.dueDateOverrides[overrideKey] || addDaysISO(assignedCutISO, card.graceDays);
-          const hasManualShift = Boolean(exp.cycleOffset && exp.cycleOffset !== 0);
-
-          const momBadge = exp.forMom
-            ? `<span class="ml-2 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-900 border border-amber-300 align-middle"><i class="fa-solid fa-heart text-[9px] text-amber-600"></i> Mamá</span>`
-            : '';
-
-          return `
-            <tr class="hover:bg-slate-50/90 transition bg-white">
-              <td class="py-2.5 px-3 border-r border-slate-200 text-center font-medium text-slate-700 whitespace-nowrap">
-                ${formatExcelDate(exp.date)}
-              </td>
-              <td class="py-2.5 px-3 border-r border-slate-200 whitespace-nowrap">
-                <span class="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-bold border ${card.badgeBg}">
-                  ${card.name}
-                </span>
-              </td>
-              <td class="py-2.5 px-4 border-r border-slate-200 font-semibold text-slate-900">
-                <span>${exp.concept}</span>${momBadge}
-              </td>
-              <td class="py-2.5 px-3 border-r border-slate-200 whitespace-nowrap">
-                <span class="text-xs font-medium ${exp.type === 'msi' ? 'text-indigo-700 font-bold' : exp.type === 'domiciliado' ? 'text-sky-700 font-semibold' : 'text-slate-600'}">
-                  ${modLabel}
-                </span>
-              </td>
-              <td class="py-2.5 px-3 border-r border-slate-200 text-center text-xs font-semibold text-slate-700 whitespace-nowrap">
-                <div class="inline-flex items-center justify-center gap-1">
-                  <button onclick="shiftExpenseCycle('${exp.id}', -1)" class="w-5 h-5 rounded hover:bg-slate-200 text-slate-400 hover:text-slate-800 transition cursor-pointer" title="Mover al corte anterior (-1 mes)">
-                    <i class="fa-solid fa-chevron-left text-[10px]"></i>
-                  </button>
-                  <span class="${hasManualShift ? 'text-indigo-700 font-bold underline decoration-dotted' : ''}" title="${hasManualShift ? 'Corte ajustado manualmente' : 'Corte calculado automáticamente'}">
-                    ${formatExcelDate(assignedCutISO)}
-                  </span>
-                  <button onclick="shiftExpenseCycle('${exp.id}', 1)" class="w-5 h-5 rounded hover:bg-slate-200 text-slate-400 hover:text-slate-800 transition cursor-pointer" title="Mover al siguiente corte (+1 mes, si el comercio tardó en procesar)">
-                    <i class="fa-solid fa-chevron-right text-[10px]"></i>
-                  </button>
-                </div>
-              </td>
-              <td class="py-2.5 px-3 border-r border-slate-200 text-center text-xs font-semibold text-emerald-700 whitespace-nowrap">
-                ${formatExcelDate(assignedDueISO)}
-              </td>
-              <td class="py-2.5 px-4 border-r border-slate-200 text-right text-sm font-bold text-slate-900 tabular-nums whitespace-nowrap bg-white">
-                ${formatCurrency(displayAmount)}
-              </td>
-              <td class="py-2.5 px-3 text-center whitespace-nowrap">
-                <div class="inline-flex items-center gap-1">
-                  <button onclick="startEditExpense('${exp.id}')" class="p-1.5 rounded-lg text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 transition cursor-pointer" title="Editar movimiento">
-                    <i class="fa-solid fa-pen-to-square"></i>
-                  </button>
-                  <button onclick="deleteExpense('${exp.id}')" class="p-1.5 rounded-lg text-slate-500 hover:text-rose-600 hover:bg-rose-50 transition cursor-pointer" title="Eliminar movimiento">
-                    <i class="fa-solid fa-trash-can"></i>
-                  </button>
-                </div>
-              </td>
-            </tr>
-          `;
-        }).join('');
-      }
-
-      document.getElementById('tableFooterTotal').textContent = formatCurrency(totalSum);
-      document.getElementById('topFilteredSum').textContent = formatCurrency(totalSum);
-      document.getElementById('badgeMovCount').textContent = rows.length;
-    }
-
-    // =========================================================================
-    // APARTADO ESPECIAL: COMPRAS PARA MAMÁ
-    // =========================================================================
-    function renderMomSection() {
-      const momExpenses = appState.expenses.filter(e => Boolean(e.forMom));
-      document.getElementById('badgeMomCount').textContent = momExpenses.length;
-
-      let currentCycleDue = 0;
-      let totalMsiRemaining = 0;
-      let totalHistorical = 0;
-      let totalReimbursed = 0;
-
-      const listContainer = document.getElementById('momExpensesList');
-
-      if (momExpenses.length === 0) {
-        listContainer.innerHTML = `
-          <div class="col-span-full p-8 text-center border border-dashed border-slate-300 rounded-2xl text-slate-500 text-xs">
-            <i class="fa-solid fa-heart text-2xl text-amber-300 mb-2 block"></i>
-            No hay compras registradas para Mamá todavía. Usa el botón <strong>"+ Registrar compra para Mamá"</strong> o marca la casilla <strong>"Para Mamá"</strong> al agregar un movimiento.
-          </div>
-        `;
-      } else {
-        // Ordenar por fecha más reciente primero
-        const sortedMom = [...momExpenses].sort((a, b) => b.date.localeCompare(a.date));
-
-        listContainer.innerHTML = sortedMom.map(exp => {
-          const card = appState.cards.find(c => c.id === exp.cardId) || appState.cards[0];
-          const cycle = getCardCycleInfo(card, referenceDateStr);
-          const firstCutISO = getCycleCutDateForDate(exp.date, card.cutDay, exp.cycleOffset || 0);
-          const overrideKey = `${card.id}_${firstCutISO}`;
-          const dueISO = appState.dueDateOverrides[overrideKey] || addDaysISO(firstCutISO, card.graceDays);
-
-          totalHistorical += exp.amount;
-          if (exp.momPaid) {
-            totalReimbursed += exp.amount;
-          }
-
-          // Evaluar cuánto corresponde cobrar en el ciclo actual
-          const evalCurrent = getExpenseAmountForCycle(exp, cycle.currentCutISO, card.cutDay);
-          if (evalCurrent.applies && !exp.momPaid) {
-            currentCycleDue += evalCurrent.amount;
-          }
-
-          // Si es MSI, calcular detalle de mensualidades y saldo restante
-          let msiDetailHtml = '';
-          let amountMainDisplay = formatCurrency(exp.amount);
-          let amountSubDisplay = 'Pago único (Contado)';
-
-          if (exp.type === 'msi') {
-            const totalMonths = parseInt(exp.msiMonths, 10) || 1;
-            const startInstallment = parseInt(exp.msiCurrent, 10) || 1;
-            const monthly = exp.amount / totalMonths;
-
-            const dFirst = parseISO(firstCutISO);
-            const dCurr = parseISO(cycle.currentCutISO);
-            const monthsElapsed = Math.max(0, (dCurr.getFullYear() - dFirst.getFullYear()) * 12 + (dCurr.getMonth() - dFirst.getMonth()));
-            const currentNum = Math.min(totalMonths, startInstallment + monthsElapsed);
-            const remainingMonths = Math.max(0, totalMonths - currentNum);
-            const remainingBal = exp.momPaid ? 0 : (remainingMonths * monthly);
-
-            totalMsiRemaining += remainingBal;
-            amountMainDisplay = `${formatCurrency(monthly)} <span class="text-xs font-semibold text-slate-500">/ mes</span>`;
-            amountSubDisplay = `Total compra: ${formatCurrency(exp.amount)} · Mensualidad ${currentNum} de ${totalMonths}`;
-
-            const pct = Math.min(100, Math.round((currentNum / totalMonths) * 100));
-            msiDetailHtml = `
-              <div class="pt-2 border-t border-slate-100 space-y-1">
-                <div class="flex justify-between text-[11px] font-semibold text-slate-600">
-                  <span>Progreso MSI (${currentNum}/${totalMonths})</span>
-                  <span>Saldo por diferir: ${formatCurrency(remainingBal)}</span>
-                </div>
-                <div class="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
-                  <div class="h-full bg-indigo-600 rounded-full" style="width: ${pct}%"></div>
-                </div>
-              </div>
-            `;
-          }
-
-          return `
-            <div class="p-4 rounded-2xl border ${exp.momPaid ? 'border-emerald-200 bg-emerald-50/30' : 'border-slate-200 bg-white'} shadow-2xs flex flex-col justify-between gap-3">
-              <div class="flex items-start justify-between gap-3">
-                <div class="space-y-1">
-                  <div class="flex items-center gap-2 flex-wrap">
-                    <span class="px-2 py-0.5 rounded-md text-[11px] font-bold border ${card.badgeBg}">${card.name}</span>
-                    <span class="text-xs text-slate-500 font-medium">${formatExcelDate(exp.date)}</span>
-                    ${exp.momPaid
-                      ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800"><i class="fa-solid fa-check mr-1"></i>Liquidado por Mamá</span>`
-                      : `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-900">Pendiente de cobro</span>`
-                    }
-                  </div>
-                  <h5 class="text-sm font-extrabold text-slate-900">${exp.concept}</h5>
-                </div>
-                <div class="text-right shrink-0">
-                  <div class="text-base font-extrabold text-slate-900">${amountMainDisplay}</div>
-                  <div class="text-[11px] text-slate-500">${amountSubDisplay}</div>
-                </div>
-              </div>
-
-              ${msiDetailHtml}
-
-              <div class="pt-2.5 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs">
-                <div class="text-slate-600 space-x-2">
-                  <span>Corte: <strong class="text-slate-800">${formatExcelDate(firstCutISO)}</strong></span>
-                  <span>·</span>
-                  <span>Límite pago: <strong class="text-slate-800">${formatExcelDate(dueISO)}</strong></span>
-                </div>
-                <div class="flex items-center gap-1.5">
-                  <button onclick="toggleMomPaidStatus('${exp.id}')" class="px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${exp.momPaid ? 'bg-slate-200 hover:bg-slate-300 text-slate-700' : 'bg-emerald-600 hover:bg-emerald-700 text-white'}">
-                    ${exp.momPaid ? 'Marcar pendiente' : 'Marcar Pagado por Mamá'}
-                  </button>
-                  <button onclick="startEditExpense('${exp.id}')" class="p-1.5 rounded-lg text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 transition cursor-pointer" title="Editar">
-                    <i class="fa-solid fa-pen-to-square"></i>
-                  </button>
-                </div>
-              </div>
-            </div>
-          `;
-        }).join('');
-      }
-
-      document.getElementById('momCurrentCycleDue').textContent = formatCurrency(currentCycleDue);
-      document.getElementById('momMsiRemaining').textContent = formatCurrency(totalMsiRemaining);
-      document.getElementById('momTotalHistorical').textContent = formatCurrency(totalHistorical);
-      document.getElementById('momReimbursedSummary').textContent = `Reembolsado: ${formatCurrency(totalReimbursed)} · Pendiente total: ${formatCurrency(Math.max(0, totalHistorical - totalReimbursed))}`;
-    }
-
-    // =========================================================================
-    // SECCIÓN DE PAGOS DOMICILIADOS Y MSI ACTIVOS
-    // =========================================================================
-    function renderRecurrentesAndMsi() {
-      // 1. Renderizar Domiciliados
-      const domList = document.getElementById('domiciliadosList');
-      if (appState.domiciliados.length === 0) {
-        domList.innerHTML = `<div class="p-6 text-center text-xs text-slate-400 border border-dashed border-slate-300 rounded-xl">No tienes pagos domiciliados registrados aún.</div>`;
-      } else {
-        domList.innerHTML = appState.domiciliados.map(dom => {
-          const card = appState.cards.find(c => c.id === dom.cardId) || appState.cards[0];
-          const cycle = getCardCycleInfo(card, referenceDateStr);
-
-          const appliedInCurrent = appState.expenses.some(exp =>
-            exp.cardId === card.id &&
-            exp.concept.toUpperCase() === dom.concept.toUpperCase() &&
-            getCycleCutDateForDate(exp.date, card.cutDay, exp.cycleOffset || 0) === cycle.currentCutISO
-          );
-
-          return `
-            <div class="p-3 rounded-xl border ${dom.active ? 'border-slate-200 bg-white' : 'border-slate-200 bg-slate-50 opacity-60'} flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-              <div class="space-y-0.5">
-                <div class="flex items-center gap-2 flex-wrap">
-                  <span class="px-2 py-0.5 rounded text-[10px] font-bold border ${card.badgeBg}">${card.name}</span>
-                  <span class="text-xs font-extrabold text-slate-900">${dom.concept}</span>
-                </div>
-                <div class="text-[11px] text-slate-500">
-                  Cargo habitual: <strong>Día ${dom.dayOfMonth}</strong> · Monto: <strong class="text-slate-800">${formatCurrency(dom.amount)}</strong>
-                </div>
-              </div>
-              <div class="flex items-center gap-1.5 self-end sm:self-center">
-                ${appliedInCurrent
-                  ? `<span class="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-bold"><i class="fa-solid fa-check mr-1"></i>Cargado en corte</span>`
-                  : `<button onclick="applySingleDomiciliado('${dom.id}')" class="px-2.5 py-1 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-[11px] font-semibold cursor-pointer">Aplicar hoy</button>`
-                }
-                <button onclick="toggleDomiciliadoActive('${dom.id}')" class="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 text-xs cursor-pointer" title="${dom.active ? 'Pausar domiciliación' : 'Activar domiciliación'}">
-                  <i class="fa-solid ${dom.active ? 'fa-pause' : 'fa-play'}"></i>
-                </button>
-                <button onclick="deleteDomiciliadoTemplate('${dom.id}')" class="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 text-xs cursor-pointer" title="Eliminar">
-                  <i class="fa-solid fa-trash-can"></i>
-                </button>
-              </div>
-            </div>
-          `;
-        }).join('');
-      }
-
-      // 2. Renderizar Planes MSI Activos
-      const msiList = document.getElementById('msiActiveList');
-      const msiExpenses = appState.expenses.filter(e => e.type === 'msi');
-      let totalRemainingMsi = 0;
-
-      if (msiExpenses.length === 0) {
-        msiList.innerHTML = `<div class="p-6 text-center text-xs text-slate-400 border border-dashed border-slate-300 rounded-xl">No tienes compras a Meses Sin Intereses registradas.</div>`;
-      } else {
-        msiList.innerHTML = msiExpenses.map(exp => {
-          const card = appState.cards.find(c => c.id === exp.cardId) || appState.cards[0];
-          const cycle = getCardCycleInfo(card, referenceDateStr);
-          const totalMonths = parseInt(exp.msiMonths, 10) || 1;
-          const startInstallment = parseInt(exp.msiCurrent, 10) || 1;
-          const monthly = exp.amount / totalMonths;
-
-          const firstCutISO = getCycleCutDateForDate(exp.date, card.cutDay, exp.cycleOffset || 0);
-          const dFirst = parseISO(firstCutISO);
-          const dCurr = parseISO(cycle.currentCutISO);
-          const monthsElapsed = Math.max(0, (dCurr.getFullYear() - dFirst.getFullYear()) * 12 + (dCurr.getMonth() - dFirst.getMonth()));
-          const currentNum = Math.min(totalMonths, startInstallment + monthsElapsed);
-          const remainingMonths = Math.max(0, totalMonths - currentNum);
-          const remainingBalance = remainingMonths * monthly;
-          totalRemainingMsi += remainingBalance;
-
-          const pct = Math.min(100, Math.round((currentNum / totalMonths) * 100));
-
-          return `
-            <div class="p-3.5 rounded-xl border border-slate-200 bg-white space-y-2">
-              <div class="flex items-start justify-between gap-2">
-                <div>
-                  <div class="flex items-center gap-2">
-                    <span class="px-2 py-0.5 rounded text-[10px] font-bold border ${card.badgeBg}">${card.name}</span>
-                    <span class="text-xs font-extrabold text-slate-900">${exp.concept}</span>
-                  </div>
-                  <span class="text-[11px] text-slate-500">Compra: ${formatExcelDate(exp.date)} · Total original: ${formatCurrency(exp.amount)}</span>
-                </div>
-                <div class="text-right">
-                  <span class="text-xs font-extrabold text-indigo-700 block">${formatCurrency(monthly)} / mes</span>
-                  <span class="text-[11px] text-slate-500">Restante: ${formatCurrency(remainingBalance)}</span>
-                </div>
-              </div>
-
-              <!-- Barra de progreso MSI -->
-              <div class="space-y-1">
-                <div class="flex justify-between text-[11px] font-semibold text-slate-600">
-                  <span>Mensualidad ${currentNum} de ${totalMonths}</span>
-                  <span>${pct}% completado</span>
-                </div>
-                <div class="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
-                  <div class="h-full bg-indigo-600 rounded-full transition-all" style="width: ${pct}%"></div>
-                </div>
-              </div>
-            </div>
-          `;
-        }).join('');
-      }
-
-      document.getElementById('totalMsiDebtBadge').textContent = `Saldo MSI por diferir: ${formatCurrency(totalRemainingMsi)}`;
-      document.getElementById('badgeRecCount').textContent = appState.domiciliados.length + msiExpenses.length;
-    }
-
-    function handleAddDomiciliadoTemplate(e) {
-      e.preventDefault();
-      const cardId = document.getElementById('domCardSelect').value;
-      const concept = document.getElementById('domConceptInput').value.trim().toUpperCase();
-      const dayOfMonth = parseInt(document.getElementById('domDayInput').value, 10) || 1;
-      const amount = parseFloat(document.getElementById('domAmountInput').value);
-
-      if (!concept || isNaN(amount) || amount <= 0) return;
-
-      appState.domiciliados.push({
-        id: 'dom_' + Date.now(),
-        cardId,
-        concept,
-        dayOfMonth,
-        amount,
-        active: true
-      });
-
-      document.getElementById('domConceptInput').value = '';
-      document.getElementById('domAmountInput').value = '';
-      saveState();
-      refreshAllViews();
-      showToast('Cargo domiciliado guardado.');
-    }
-
-    function applySingleDomiciliado(domId) {
-      const dom = appState.domiciliados.find(d => d.id === domId);
-      if (!dom) return;
-      const card = appState.cards.find(c => c.id === dom.cardId);
-      if (!card) return;
-
-      const refDt = parseISO(referenceDateStr);
-      const chargeDateISO = buildClampedDateISO(refDt.getFullYear(), refDt.getMonth(), dom.dayOfMonth);
-
-      appState.expenses.unshift({
-        id: 'exp_' + Date.now(),
-        cardId: dom.cardId,
-        date: chargeDateISO,
-        concept: dom.concept,
-        amount: dom.amount,
-        type: 'domiciliado',
-        msiMonths: 1,
-        msiCurrent: 1,
-        highlight: 'blue'
-      });
-
-      saveState();
-      refreshAllViews();
-      showToast(`Cargo "${dom.concept}" aplicado al corte.`);
-    }
-
-    function applyAllDomiciliadosForCurrentCycle() {
-      let addedCount = 0;
-      const refDt = parseISO(referenceDateStr);
-
-      appState.domiciliados.forEach((dom, idx) => {
-        if (!dom.active) return;
-        const card = appState.cards.find(c => c.id === dom.cardId);
-        if (!card) return;
-
-        const cycle = getCardCycleInfo(card, referenceDateStr);
-        const alreadyExists = appState.expenses.some(exp =>
-          exp.cardId === card.id &&
-          exp.concept.toUpperCase() === dom.concept.toUpperCase() &&
-          getCycleCutDateForDate(exp.date, card.cutDay, exp.cycleOffset || 0) === cycle.currentCutISO
-        );
-
-        if (!alreadyExists) {
-          const chargeDateISO = buildClampedDateISO(refDt.getFullYear(), refDt.getMonth(), dom.dayOfMonth);
-          appState.expenses.unshift({
-            id: `exp_${Date.now()}_${idx}`,
-            cardId: dom.cardId,
-            date: chargeDateISO,
-            concept: dom.concept,
-            amount: dom.amount,
-            type: 'domiciliado',
-            msiMonths: 1,
-            msiCurrent: 1,
-            forMom: false,
-            momPaid: false
-          });
-          addedCount++;
-        }
-      });
-
-      if (addedCount > 0) {
-        saveState();
-        refreshAllViews();
-        showToast(`Se cargaron ${addedCount} pago(s) domiciliado(s) al corte actual.`);
-      } else {
-        showToast('Todos los pagos domiciliados activos ya están cargados en el corte actual.', 'info');
-      }
-    }
-
-    function toggleDomiciliadoActive(domId) {
-      const dom = appState.domiciliados.find(d => d.id === domId);
-      if (!dom) return;
-      dom.active = !dom.active;
-      saveState();
-      refreshAllViews();
-      showToast(dom.active ? 'Domiciliación activada.' : 'Domiciliación pausada.', 'info');
-    }
-
-    function deleteDomiciliadoTemplate(domId) {
-      appState.domiciliados = appState.domiciliados.filter(d => d.id !== domId);
-      saveState();
-      refreshAllViews();
-      showToast('Plantilla domiciliada eliminada.', 'info');
-    }
-
-    // =========================================================================
-    // NAVEGACIÓN DE PESTAÑAS, MENÚ RESPALDO Y MODALES
-    // =========================================================================
-    function switchTab(tabName) {
-      const tabs = [
-        { key: 'movimientos', btn: 'tabBtnMovimientos', panel: 'tabContentMovimientos' },
-        { key: 'mama', btn: 'tabBtnMama', panel: 'tabContentMama' },
-        { key: 'recurrentes', btn: 'tabBtnRecurrentes', panel: 'tabContentRecurrentes' }
-      ];
-
-      tabs.forEach(t => {
-        const btnEl = document.getElementById(t.btn);
-        const panelEl = document.getElementById(t.panel);
-        const isActive = t.key === tabName;
-
-        if (isActive) {
-          panelEl.classList.remove('hidden');
-          btnEl.classList.add('border-slate-900', 'bg-white', 'text-slate-900', 'font-bold');
-          btnEl.classList.remove('border-transparent', 'text-slate-600', 'font-semibold');
-        } else {
-          panelEl.classList.add('hidden');
-          btnEl.classList.remove('border-slate-900', 'bg-white', 'text-slate-900', 'font-bold');
-          btnEl.classList.add('border-transparent', 'text-slate-600', 'font-semibold');
-        }
-      });
-    }
-
-    function toggleBackupMenu() {
-      const menu = document.getElementById('backupMenu');
-      menu.classList.toggle('hidden');
-    }
-
-    // Cerrar menú de respaldo si se hace clic fuera
-    document.addEventListener('click', function(e) {
-      const menu = document.getElementById('backupMenu');
-      if (!menu || menu.classList.contains('hidden')) return;
-      const wrapper = menu.parentElement;
-      if (wrapper && !wrapper.contains(e.target)) {
-        menu.classList.add('hidden');
-      }
-    });
-
-    // Modal 1: Configuración de días de corte y gracia
-    function openConfigModal() {
-      const container = document.getElementById('configCardsForm');
-      container.innerHTML = appState.cards.map(card => `
-        <div class="p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 grid grid-cols-1 sm:grid-cols-12 gap-3 items-center">
-          <div class="sm:col-span-5">
-            <span class="text-[11px] uppercase tracking-wider text-slate-400 font-bold block">${card.bank}</span>
-            <span class="text-sm font-extrabold text-slate-900">${card.name}</span>
-          </div>
-          <div class="sm:col-span-4">
-            <label class="block text-[11px] font-semibold text-slate-600 mb-1">Día de corte (1-31)</label>
-            <input type="number" id="cfg_cut_${card.id}" min="1" max="31" value="${card.cutDay}" class="w-full px-3 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-bold text-slate-900" />
-          </div>
-          <div class="sm:col-span-3">
-            <label class="block text-[11px] font-semibold text-slate-600 mb-1">Días para pago</label>
-            <input type="number" id="cfg_grace_${card.id}" min="1" max="45" value="${card.graceDays}" class="w-full px-3 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-bold text-slate-900" />
-          </div>
-        </div>
-      `).join('');
-
-      document.getElementById('configModal').classList.remove('hidden');
-    }
-
-    function closeConfigModal() {
-      document.getElementById('configModal').classList.add('hidden');
-    }
-
-    function saveCardsConfig() {
-      appState.cards.forEach(card => {
-        const cutInput = document.getElementById(`cfg_cut_${card.id}`);
-        const graceInput = document.getElementById(`cfg_grace_${card.id}`);
-        if (cutInput) {
-          const val = parseInt(cutInput.value, 10);
-          if (!isNaN(val) && val >= 1 && val <= 31) card.cutDay = val;
-        }
-        if (graceInput) {
-          const gVal = parseInt(graceInput.value, 10);
-          if (!isNaN(gVal) && gVal >= 1 && gVal <= 45) card.graceDays = gVal;
-        }
-      });
-
-      saveState();
-      populateCardSelectors();
-      refreshAllViews();
-      closeConfigModal();
-      showToast('Configuración de cortes y fechas de pago actualizada.');
-    }
-
-    // Modal 2: Ajuste manual de fecha límite de pago para un corte puntual
-    function openDueDateModal(cardId, cutISO, currentDueISO) {
-      const card = appState.cards.find(c => c.id === cardId);
-      if (!card) return;
-
-      document.getElementById('overrideCardId').value = cardId;
-      document.getElementById('overrideCycleKey').value = `${cardId}_${cutISO}`;
-      document.getElementById('overrideDueDateInput').value = currentDueISO;
-      document.getElementById('dueDateModalDesc').innerHTML = `
-        Ajusta la fecha límite de pago para <strong>${card.name}</strong> correspondiente al corte del <strong>${formatExcelDate(cutISO)}</strong> si tu estado de cuenta recorrió el vencimiento por fin de semana o día festivo.
-      `;
-
-      document.getElementById('dueDateModal').classList.remove('hidden');
-    }
-
-    function closeDueDateModal() {
-      document.getElementById('dueDateModal').classList.add('hidden');
-    }
-
-    function shiftOverrideDays(days) {
-      const input = document.getElementById('overrideDueDateInput');
-      if (!input.value) return;
-      input.value = addDaysISO(input.value, days);
-    }
-
-    function resetOverrideDueDate() {
-      const key = document.getElementById('overrideCycleKey').value;
-      if (key && appState.dueDateOverrides[key]) {
-        delete appState.dueDateOverrides[key];
-        saveState();
-        refreshAllViews();
-      }
-      closeDueDateModal();
-      showToast('Fecha límite restaurada al cálculo automático (+20 días).', 'info');
-    }
-
-    function saveDueDateOverride() {
-      const key = document.getElementById('overrideCycleKey').value;
-      const newDate = document.getElementById('overrideDueDateInput').value;
-      if (key && newDate) {
-        appState.dueDateOverrides[key] = newDate;
-        saveState();
-        refreshAllViews();
-        showToast('Fecha límite personalizada aplicada.');
-      }
-      closeDueDateModal();
-    }
-
-    function exportCSV() {
-      const headers = ['FECHA', 'TARJETA', 'CONCEPTO', 'TITULAR', 'MODALIDAD', 'FECHA_CORTE', 'FECHA_PAGO', 'IMPORTE'];
-      const lines = [headers.join(',')];
-
-      appState.expenses.forEach(exp => {
-        const card = appState.cards.find(c => c.id === exp.cardId);
-        const cutISO = card ? getCycleCutDateForDate(exp.date, card.cutDay, exp.cycleOffset || 0) : '';
-        const overrideKey = card ? `${card.id}_${cutISO}` : '';
-        const dueISO = card ? (appState.dueDateOverrides[overrideKey] || addDaysISO(cutISO, card.graceDays)) : '';
-        const mod = exp.type === 'msi' ? `MSI ${exp.msiCurrent}/${exp.msiMonths}` : exp.type.toUpperCase();
-        const owner = exp.forMom ? 'MAMA' : 'PROPIO';
-        const row = [
-          formatExcelDate(exp.date),
-          `"${card ? card.name : exp.cardId}"`,
-          `"${exp.concept.replace(/"/g, '""')}"`,
-          `"${owner}"`,
-          `"${mod}"`,
-          formatExcelDate(cutISO),
-          formatExcelDate(dueISO),
-          exp.amount.toFixed(2)
-        ];
-        lines.push(row.join(','));
-      });
-
-      const blob = new Blob(['\uFEFF' + lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `Control_Tarjetas_${getTodayISO()}.csv`;
-      a.click();
-      URL.revokeObjectURL(url);
-      toggleBackupMenu();
-      showToast('Archivo CSV exportado para Excel.');
-    }
-
-    function exportJSON() {
-      const blob = new Blob([JSON.stringify(appState, null, 2)], { type: 'application/json' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `Respaldo_TarjetasMX_${getTodayISO()}.json`;
-      a.click();
-      URL.revokeObjectURL(url);
-      toggleBackupMenu();
-      showToast('Respaldo JSON descargado.');
-    }
-
-    function importJSON(event) {
-      const file = event.target.files[0];
-      if (!file) return;
-      const reader = new FileReader();
-      reader.onload = function(e) {
-        try {
-          const parsed = JSON.parse(e.target.result);
-          if (parsed && Array.isArray(parsed.cards) && Array.isArray(parsed.expenses)) {
-            appState = parsed;
-            saveState();
-            populateCardSelectors();
-            refreshAllViews();
-            showToast('Respaldo restaurado con éxito.');
-          } else {
-            showToast('El archivo JSON no tiene el formato válido.', 'error');
-          }
-        } catch (err) {
-          showToast('Error al leer el archivo JSON.', 'error');
-        }
-      };
-      reader.readAsText(file);
-      event.target.value = '';
-      toggleBackupMenu();
-    }
-
-    // Importación directa de archivos Excel (.xlsx, .xls, .csv) usando SheetJS
-    function importExcelFile(event) {
-      const file = event.target.files[0];
-      if (!file) return;
-      const reader = new FileReader();
-      reader.onload = function(e) {
-        try {
-          const data = new Uint8Array(e.target.result);
-          const workbook = XLSX.read(data, { type: 'array', cellDates: true });
-          const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
-          const rows = XLSX.utils.sheet_to_json(firstSheet, { defval: '' });
-
-          let importedCount = 0;
-          rows.forEach((row, idx) => {
-            const keys = Object.keys(row);
-            const dateKey = keys.find(k => k.toUpperCase().includes('FECHA'));
-            const conceptKey = keys.find(k => k.toUpperCase().includes('CONCEPTO') || k.toUpperCase().includes('DESCRIP'));
-            const amountKey = keys.find(k => k.toUpperCase().includes('IMPORTE') || k.toUpperCase().includes('MONTO'));
-            const cardKey = keys.find(k => k.toUpperCase().includes('TARJETA') || k.toUpperCase().includes('BANCO'));
-
-            const rawConcept = conceptKey ? String(row[conceptKey]).trim() : '';
-            const rawAmount = amountKey ? parseFloat(String(row[amountKey]).replace(/[^0-9.-]+/g, '')) : NaN;
-            if (!rawConcept || isNaN(rawAmount) || rawAmount <= 0) return;
-
-            let isoDate = getTodayISO();
-            if (dateKey && row[dateKey]) {
-              if (row[dateKey] instanceof Date && !isNaN(row[dateKey])) {
-                const dt = row[dateKey];
-                const y = dt.getFullYear() < 1950 ? dt.getFullYear() + 100 : dt.getFullYear();
-                isoDate = `${y}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
-              }
-            }
-
-            let cardId = 'santander';
-            if (cardKey && row[cardKey]) {
-              const cText = String(row[cardKey]).toLowerCase();
-              if (cText.includes('joy')) cardId = 'joy_banamex';
-              else if (cText.includes('oro') && cText.includes('bbva')) cardId = 'bbva_oro';
-              else if (cText.includes('oro') || cText.includes('banamex')) cardId = 'oro_banamex';
-              else if (cText.includes('santander')) cardId = 'santander';
-            }
-
-            const msiMatch = rawConcept.match(/(\d+)\s*MSI/i);
-            const isMsi = Boolean(msiMatch);
-            const msiMonths = isMsi ? parseInt(msiMatch[1], 10) : 1;
-
-            appState.expenses.unshift({
-              id: `imp_${Date.now()}_${idx}`,
-              cardId,
-              date: isoDate,
-              concept: rawConcept,
-              amount: rawAmount,
-              type: isMsi ? 'msi' : 'contado',
-              msiMonths,
-              msiCurrent: 1,
-              forMom: false,
-              momPaid: false
-            });
-            importedCount++;
-          });
-
-          if (importedCount > 0) {
-            saveState();
-            refreshAllViews();
-            showToast(`Se importaron ${importedCount} movimientos desde Excel.`);
-          } else {
-            showToast('No se encontraron filas válidas (FECHA, CONCEPTO, IMPORTE).', 'error');
-          }
-        } catch (err) {
-          console.error(err);
-          showToast('No se pudo procesar el archivo Excel.', 'error');
-        }
-      };
-      reader.readAsArrayBuffer(file);
-      event.target.value = '';
-      toggleBackupMenu();
-    }
-
-    function askClearDemoData() {
-      document.getElementById('confirmClearModal').classList.remove('hidden');
-    }
-
-    function closeConfirmClearModal() {
-      document.getElementById('confirmClearModal').classList.add('hidden');
-    }
-
-    function confirmClearAllData() {
-      appState.isDemo = false;
-      appState.expenses = [];
-      appState.domiciliados = [];
-      appState.dueDateOverrides = {};
-      saveState();
-      closeConfirmClearModal();
-      refreshAllViews();
-      showToast('Todos los datos de ejemplo fueron borrados. ¡Listo para tus registros!');
-    }
-
-    // =========================================================================
-    // FECHA DE REFERENCIA Y ACTUALIZACIÓN GLOBAL
-    // =========================================================================
-    function onReferenceDateChange() {
-      const val = document.getElementById('referenceDateInput').value;
-      if (val) {
-        referenceDateStr = val;
-        refreshAllViews();
-      }
-    }
-
-    function resetReferenceDate() {
-      referenceDateStr = getTodayISO();
-      document.getElementById('referenceDateInput').value = referenceDateStr;
-      refreshAllViews();
-    }
-
-    function refreshAllViews() {
-      const banner = document.getElementById('demoBanner');
-      if (appState.isDemo && appState.expenses.length > 0) {
-        banner.classList.remove('hidden');
-      } else {
-        banner.classList.add('hidden');
-      }
-
-      renderCardsDashboard();
-      updateLiveCyclePreview();
-      renderMovementsTable();
-      renderMomSection();
-      renderRecurrentesAndMsi();
+      return { applies: false, amount: 0, installmentLabel: '' };
     }
 
     // Inicialización al cargar la página

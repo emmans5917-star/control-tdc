@@ -61,7 +61,7 @@
 <body class="min-h-screen flex flex-col">
 
   <!-- PANTALLA DE LOGIN PRIVADO (SUPABASE AUTH) -->
-  <div id="authLockScreen" class="hidden fixed inset-0 z-50 bg-slate-950/95 backdrop-blur-md flex items-center justify-center p-4">
+  <div id="authLockScreen" class="fixed inset-0 z-50 bg-slate-950/95 backdrop-blur-md flex items-center justify-center p-4">
     <div class="bg-white rounded-3xl max-w-md w-full shadow-2xl border border-slate-200 overflow-hidden">
       <div class="bg-slate-900 px-6 py-6 text-white text-center relative">
         <div class="w-12 h-12 rounded-2xl bg-emerald-500/20 border border-emerald-400/30 text-emerald-400 flex items-center justify-center mx-auto mb-3">
@@ -780,6 +780,11 @@ GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO authenticated;</textarea>
     // =========================================================================
     const STORAGE_KEY = 'finanzasmx_cc_tracker_v3';
     const SB_CONFIG_KEY = 'finanzasmx_supabase_cfg_v1';
+
+    // Credenciales públicas de tu proyecto Supabase (protegidas por Login + RLS en la nube)
+    const DEFAULT_SUPABASE_URL = 'https://jbgslvgjvzelwgzucshx.supabase.co';
+    const DEFAULT_SUPABASE_KEY = 'sb_publishable_oD3lMDOk553NY1cwY2EB-w_idxehFpR';
+
     let sbClient = null;
     let isCloudConnected = false;
 
@@ -823,6 +828,22 @@ GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO authenticated;</textarea>
     ];
 
     const SAMPLE_DATA = {
+      isDemo: false,
+      cards: JSON.parse(JSON.stringify(DEFAULT_CARDS)),
+      dueDateOverrides: {},
+      domiciliados: [],
+      expenses: []
+    };
+
+    let appState = {
+      isDemo: false,
+      cards: JSON.parse(JSON.stringify(DEFAULT_CARDS)),
+      dueDateOverrides: {},
+      domiciliados: [],
+      expenses: []
+    };
+
+    const EXCEL_PRESET_DATA = {
       isDemo: true,
       cards: JSON.parse(JSON.stringify(DEFAULT_CARDS)),
       dueDateOverrides: {},
@@ -857,18 +878,23 @@ GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO authenticated;</textarea>
     };
 
     let appState = {
-      isDemo: true,
-      cards: JSON.parse(JSON.stringify(DEFAULT_CARDS)),
-      dueDateOverrides: {},
-      domiciliados: [],
-      expenses: []
-    };
-
     let referenceDateStr = '';
 
     // =========================================================================
     // PERSISTENCIA EN LOCALSTORAGE Y SINCRONIZACIÓN CON SUPABASE
     // =========================================================================
+    function getEffectiveSupabaseConfig() {
+      let saved = {};
+      try {
+        saved = JSON.parse(localStorage.getItem(SB_CONFIG_KEY) || '{}');
+      } catch (e) {}
+
+      const url = normalizeSupabaseUrl(saved.url || DEFAULT_SUPABASE_URL);
+      const validDefaultKey = DEFAULT_SUPABASE_KEY && !DEFAULT_SUPABASE_KEY.includes('PEGA_AQUI') ? DEFAULT_SUPABASE_KEY : '';
+      const anonKey = (saved.anonKey || validDefaultKey || '').trim();
+      return { url, anonKey, lastEmail: saved.lastEmail || '' };
+    }
+
     function setSbModalFeedback(msg, type = 'info') {
       const box = document.getElementById('sbModalFeedback');
       if (!box) return;
@@ -951,12 +977,8 @@ GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO authenticated;</textarea>
 
       errBox.classList.add('hidden');
 
-      let cfg = {};
-      try {
-        cfg = JSON.parse(localStorage.getItem(SB_CONFIG_KEY) || '{}');
-      } catch (err) {}
-
-      const cleanUrl = normalizeSupabaseUrl(cfg.url);
+      const cfg = getEffectiveSupabaseConfig();
+      const cleanUrl = cfg.url;
       if (!cleanUrl || !cfg.anonKey) {
         errBox.textContent = 'Primero configura tu Project URL y Publishable Key en el enlace de abajo.';
         errBox.classList.remove('hidden');
@@ -1013,11 +1035,9 @@ GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO authenticated;</textarea>
 
     function openSupabaseModal() {
       setSbModalFeedback('');
-      try {
-        const savedCfg = JSON.parse(localStorage.getItem(SB_CONFIG_KEY) || '{}');
-        document.getElementById('sbUrlInput').value = savedCfg.url || '';
-        document.getElementById('sbKeyInput').value = savedCfg.anonKey || '';
-      } catch (e) {}
+      const cfg = getEffectiveSupabaseConfig();
+      document.getElementById('sbUrlInput').value = cfg.url || '';
+      document.getElementById('sbKeyInput').value = cfg.anonKey || '';
       document.getElementById('supabaseModal').classList.remove('hidden');
     }
 
@@ -1034,11 +1054,12 @@ GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO authenticated;</textarea>
 
     async function initSupabaseFromSavedConfig() {
       try {
-        const rawCfg = localStorage.getItem(SB_CONFIG_KEY);
-        if (!rawCfg) return false;
-        const cfg = JSON.parse(rawCfg);
-        const cleanUrl = normalizeSupabaseUrl(cfg.url);
-        if (!cleanUrl || !cfg.anonKey || !window.supabase) return false;
+        const cfg = getEffectiveSupabaseConfig();
+        const cleanUrl = cfg.url;
+        if (!cleanUrl || !cfg.anonKey || !window.supabase) {
+          showAuthLockScreen(cfg.lastEmail || '');
+          return false;
+        }
 
         sbClient = createSupabaseClientCompat(cleanUrl, cfg.anonKey);
 
@@ -1053,13 +1074,14 @@ GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO authenticated;</textarea>
           }
         }
 
-        // Si existe configuración de Supabase pero no hay sesión activa, pedir Login
+        // Siempre pedir Login antes de mostrar datos en dispositivos nuevos
         showAuthLockScreen(cfg.lastEmail || '');
         return false;
       } catch (err) {
         console.error('Error inicializando Supabase:', err);
       }
       updateSupabaseUIStatus(false, 'Modo Local');
+      showAuthLockScreen('');
       return false;
     }
 
@@ -1322,7 +1344,7 @@ GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO authenticated;</textarea>
     }
 
     function restoreExcelSampleData() {
-      appState = JSON.parse(JSON.stringify(SAMPLE_DATA));
+      appState = JSON.parse(JSON.stringify(EXCEL_PRESET_DATA));
       saveState();
       populateCardSelectors();
       refreshAllViews();

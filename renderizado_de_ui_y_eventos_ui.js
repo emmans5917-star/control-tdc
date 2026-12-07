@@ -877,7 +877,17 @@ document.addEventListener('click', function(e) {
   }
 });
 
-window.onload = async function() {
+async function bootstrapFinanzasApp() {
+  const loginForm = document.getElementById('authLoginForm');
+  if (loginForm) {
+    loginForm.addEventListener('submit', handleAuthLogin);
+  }
+
+  const bypassBtn = document.getElementById('bypassLocalBtn');
+  if (bypassBtn) {
+    bypassBtn.addEventListener('click', bypassAuthToLocalMode);
+  }
+
   loadState();
   referenceDateStr = getTodayISO();
   document.getElementById('referenceDateInput').value = referenceDateStr;
@@ -898,4 +908,10 @@ window.onload = async function() {
   }, 300);
 
   await initAuthAndCloud();
-};
+}
+
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', bootstrapFinanzasApp);
+} else {
+  bootstrapFinanzasApp();
+}

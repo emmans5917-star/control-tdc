@@ -385,7 +385,7 @@
             <label class="block text-[11px] font-semibold text-slate-500 uppercase mb-1">Buscar</label>
             <div class="relative">
               <i class="fa-solid fa-magnifying-glass absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-xs"></i>
-              <input type="search" id="filterSearch" name="search_concept_filter" autocomplete="off" data-lpignore="true" oninput="renderMovementsTable()" placeholder="Comercio..." class="w-full pl-8 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-slate-900" />
+              <input type="text" id="filterSearch" name="search_concept_filter" readonly onfocus="this.removeAttribute('readonly')" autocomplete="off" data-lpignore="true" oninput="renderMovementsTable()" placeholder="Comercio..." class="w-full pl-8 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-slate-900" />
             </div>
           </div>
         </div>
@@ -702,7 +702,7 @@ GRANT ALL ON TABLE public.tdc_abonos_corte TO authenticated;</textarea>
   </div>
 
   <!-- MÓDULOS JAVASCRIPT SEPARADOS -->
-  <script src="app-core.js?v=7"></script>
-  <script src="app-ui.js?v=7"></script>
+  <script src="app-core.js?v=8"></script>
+  <script src="app-ui.js?v=8"></script>
 </body>
 </html>

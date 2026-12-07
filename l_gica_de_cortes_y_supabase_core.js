@@ -294,6 +294,11 @@ async function initAuthAndCloud() {
     return false;
   }
 
+  // Ocultar el acordeón de configuración si las credenciales ya vienen de fábrica en index.html
+  if (setupDetails && DEFAULT_SUPABASE_URL && DEFAULT_SUPABASE_KEY && !DEFAULT_SUPABASE_KEY.includes('PEGA_AQUI')) {
+    setupDetails.classList.add('hidden');
+  }
+
   document.getElementById('loginSbUrlInput').value = creds.url;
   document.getElementById('loginSbKeyInput').value = creds.key;
   document.getElementById('sbUrlInput').value = creds.url;

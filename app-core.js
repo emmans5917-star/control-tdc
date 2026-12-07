@@ -451,12 +451,21 @@ async function pullFromSupabase() {
       cardId: r.card_id,
       fecha: r.fecha,
       concepto: r.concepto,
-      amount: Number(r.amount),
-      type: r.type || 'contado',
-      msiMonths: Number(r.msi_months) || 1,
-      msiStart: Number(r.msi_start) || 1,
-      forMom: Boolean(r.for_mom),
-      beforeCutDawn: Boolean(r.before_cut_dawn)
+      amount: Number(r.monto ?? r.amount ?? 0),
+      type: r.type || r.modalidad || 'contado',
+      msiMonths: Number(r.msi_months ?? r.msi_total ?? 1) || 1,
+      msiStart: Number(r.msi_start ?? r.msi_actual ?? 1) || 1,
+      forMom: Boolean(r.for_mom ?? r.es_mama),
+      beforeCutDawn: Boolean(r.before_cut_dawn ?? r.antes_corte)
+    }));
+
+    appState.domiciliados = (resDoms.data || []).map(r => ({
+      id: r.id,
+      cardId: r.card_id,
+      concepto: r.concepto,
+      amount: Number(r.monto ?? r.amount ?? 0),
+      day: Number(r.day ?? r.dia_cargo ?? 15) || 15,
+      forMom: Boolean(r.for_mom ?? r.es_mama)
     }));
 
     appState.domiciliados = (resDoms.data || []).map(r => ({

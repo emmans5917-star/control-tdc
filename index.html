@@ -67,7 +67,7 @@
         <p class="text-xs text-slate-300 mt-1">Tus tarjetas y movimientos están protegidos por autenticación en la nube.</p>
       </div>
 
-      <form onsubmit="handleAuthLogin(event)" class="p-6 sm:p-7 space-y-4">
+      <form id="authLoginForm" onsubmit="event.preventDefault(); if (typeof handleAuthLogin === 'function') handleAuthLogin(event); return false;" class="p-6 sm:p-7 space-y-4">
         <div>
           <label class="block text-xs font-bold text-slate-700 mb-1">Correo electrónico</label>
           <div class="relative">
@@ -702,7 +702,7 @@ GRANT ALL ON TABLE public.tdc_abonos_corte TO authenticated;</textarea>
   </div>
 
   <!-- MÓDULOS JAVASCRIPT SEPARADOS -->
-  <script src="app-core.js?v=2"></script>
-  <script src="app-ui.js?v=2"></script>
+  <script src="app-core.js?v=3"></script>
+  <script src="app-ui.js?v=3"></script>
 </body>
 </html>

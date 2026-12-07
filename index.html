@@ -51,8 +51,8 @@
   <!-- CONFIGURACIÓN ÚNICA DE CREDENCIALES SUPABASE (NO SE VUELVE A TOCAR EN ACTUALIZACIONES) -->
   <script>
     window.FINANZAS_CONFIG = {
-      SUPABASE_URL: 'https://jbgslvgjvzelwgzucshx.supabase.co/rest/v1/',
-      SUPABASE_KEY: 'sb_publishable_oD3lMDOk553NY1cwY2EB-w_idxehFpR'
+      SUPABASE_URL: 'https://jbgslvgjvzelwgzucshx.supabase.co',
+      SUPABASE_KEY: 'sb_publishable_oD31MDOk553NY1cwY2EB-w_idxehFpR'
     };
   </script>
 
@@ -84,7 +84,7 @@
           </div>
         </div>
 
-        <details id="loginSbSetupDetails" class="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs">
+        <details id="loginSbSetupDetails" class="hidden rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs">
           <summary class="font-bold text-slate-700 cursor-pointer select-none flex items-center justify-between">
             <span><i class="fa-solid fa-database text-emerald-600 mr-1.5"></i>Configurar conexión Supabase (1ra vez)</span>
             <i class="fa-solid fa-chevron-down text-[10px] text-slate-400"></i>
@@ -702,7 +702,7 @@ GRANT ALL ON TABLE public.tdc_abonos_corte TO authenticated;</textarea>
   </div>
 
   <!-- MÓDULOS JAVASCRIPT SEPARADOS -->
-  <script src="app-core.js?v=1"></script>
-  <script src="app-ui.js?v=1"></script>
+  <script src="app-core.js?v=2"></script>
+  <script src="app-ui.js?v=2"></script>
 </body>
 </html>

@@ -6,12 +6,12 @@
 const STORAGE_KEY = 'finanzasmx_tdc_state_v1';
 const SB_CONFIG_KEY = 'finanzasmx_supabase_creds_v1';
 
-// Toma las credenciales desde index.html (window.FINANZAS_CONFIG)
 const DEFAULT_SUPABASE_URL = (window.FINANZAS_CONFIG && window.FINANZAS_CONFIG.SUPABASE_URL) || '';
 const DEFAULT_SUPABASE_KEY = (window.FINANZAS_CONFIG && window.FINANZAS_CONFIG.SUPABASE_KEY) || '';
 
 let sbClient = null;
 let isCloudConnected = false;
+let dbAmountColumn = 'amount'; // Se detecta automáticamente ('amount' o 'monto')
 
 const DEFAULT_CARDS = [
   {
@@ -421,6 +421,18 @@ function bypassAuthToLocalMode() {
   showToast('Entraste en Modo Local (sin conexión a nube).');
 }
 
+function extractNumericAmount(row) {
+  if (!row || typeof row !== 'object') return 0;
+  const candidates = ['amount', 'monto', 'importe', 'total', 'cargo', 'valor'];
+  for (const key of candidates) {
+    if (row[key] !== undefined && row[key] !== null && !isNaN(Number(row[key]))) {
+      dbAmountColumn = key;
+      return Number(row[key]);
+    }
+  }
+  return 0;
+}
+
 async function pullFromSupabase() {
   if (!sbClient) return false;
   try {
@@ -451,7 +463,7 @@ async function pullFromSupabase() {
       cardId: r.card_id,
       fecha: r.fecha,
       concepto: r.concepto,
-      amount: Number(r.monto ?? r.amount ?? 0),
+      amount: extractNumericAmount(r),
       type: r.type || r.modalidad || 'contado',
       msiMonths: Number(r.msi_months ?? r.msi_total ?? 1) || 1,
       msiStart: Number(r.msi_start ?? r.msi_actual ?? 1) || 1,
@@ -463,18 +475,9 @@ async function pullFromSupabase() {
       id: r.id,
       cardId: r.card_id,
       concepto: r.concepto,
-      amount: Number(r.monto ?? r.amount ?? 0),
+      amount: extractNumericAmount(r),
       day: Number(r.day ?? r.dia_cargo ?? 15) || 15,
       forMom: Boolean(r.for_mom ?? r.es_mama)
-    }));
-
-    appState.domiciliados = (resDoms.data || []).map(r => ({
-      id: r.id,
-      cardId: r.card_id,
-      concepto: r.concepto,
-      amount: Number(r.amount),
-      day: Number(r.day) || 15,
-      forMom: Boolean(r.for_mom)
     }));
 
     const ovMap = {};
@@ -518,30 +521,36 @@ async function pushLocalDataToSupabase(silent = false) {
     await sbClient.from('tdc_tarjetas').upsert(cardsRows);
 
     if (appState.expenses.length > 0) {
-      const movRows = appState.expenses.map(e => ({
-        id: e.id,
-        card_id: e.cardId,
-        fecha: e.fecha,
-        concepto: e.concepto,
-        amount: Number(e.amount),
-        type: e.type || 'contado',
-        msi_months: Number(e.msiMonths) || 1,
-        msi_start: Number(e.msiStart) || 1,
-        for_mom: Boolean(e.forMom),
-        before_cut_dawn: Boolean(e.beforeCutDawn)
-      }));
+      const movRows = appState.expenses.map(e => {
+        const row = {
+          id: e.id,
+          card_id: e.cardId,
+          fecha: e.fecha,
+          concepto: e.concepto,
+          type: e.type || 'contado',
+          msi_months: Number(e.msiMonths) || 1,
+          msi_start: Number(e.msiStart) || 1,
+          for_mom: Boolean(e.forMom),
+          before_cut_dawn: Boolean(e.beforeCutDawn)
+        };
+        row[dbAmountColumn] = Number(e.amount);
+        return row;
+      });
       await sbClient.from('tdc_movimientos').upsert(movRows);
     }
 
     if (appState.domiciliados.length > 0) {
-      const domRows = appState.domiciliados.map(d => ({
-        id: d.id,
-        card_id: d.cardId,
-        concepto: d.concepto,
-        amount: Number(d.amount),
-        day: Number(d.day) || 15,
-        for_mom: Boolean(d.forMom)
-      }));
+      const domRows = appState.domiciliados.map(d => {
+        const row = {
+          id: d.id,
+          card_id: d.cardId,
+          concepto: d.concepto,
+          day: Number(d.day) || 15,
+          for_mom: Boolean(d.forMom)
+        };
+        row[dbAmountColumn] = Number(d.amount);
+        return row;
+      });
       await sbClient.from('tdc_domiciliados').upsert(domRows);
     }
 

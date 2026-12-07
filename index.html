@@ -1,52 +1,600 @@
-<!-- ... existing code ... -->
--- 4. Ajustes manuales de fecha límite de pago
-CREATE TABLE IF NOT EXISTS public.tdc_ajustes_pago (
-  override_key TEXT PRIMARY KEY,
-  due_date DATE NOT NULL
-);
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FinanzasMX — Control Inteligente de Tarjetas de Crédito</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Supabase JS Client v2 -->
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <!-- Google Fonts: Inter -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <!-- Font Awesome Icons -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" />
+  <style>
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      background-color: #f4f6f9;
+      color: #0f172a;
+    }
+    .tabular-nums {
+      font-variant-numeric: tabular-nums;
+    }
+    .card-hover {
+      transition: transform 0.18s ease, box-shadow 0.18s ease;
+    }
+    .card-hover:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 12px 24px -8px rgba(15, 23, 42, 0.18);
+    }
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: #f1f5f9;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #cbd5e1;
+      border-radius: 9999px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: #94a3b8;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
 
--- 5. Abonos / Pagos realizados por estado de cuenta (corte)
-CREATE TABLE IF NOT EXISTS public.tdc_abonos_corte (
-  cycle_key TEXT PRIMARY KEY,
-  paid_amount NUMERIC(12,2) NOT NULL DEFAULT 0,
-  is_paid BOOLEAN NOT NULL DEFAULT FALSE
-);
+  <!-- CONFIGURACIÓN ÚNICA DE CREDENCIALES SUPABASE (NO SE VUELVE A TOCAR EN ACTUALIZACIONES) -->
+  <script>
+    window.FINANZAS_CONFIG = {
+      SUPABASE_URL: 'https://jbgslvgjvzelwgzucshx.supabase.co',
+      SUPABASE_KEY: 'PEGA_AQUI_TU_PUBLISHABLE_KEY_DE_SUPABASE'
+    };
+  </script>
 
--- Blindar tablas con Row Level Security (Solo tu usuario autenticado)
-ALTER TABLE public.tdc_tarjetas ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.tdc_movimientos ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.tdc_domiciliados ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.tdc_ajustes_pago ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.tdc_abonos_corte ENABLE ROW LEVEL SECURITY;
-
-DROP POLICY IF EXISTS "Acceso total tarjetas" ON public.tdc_tarjetas;
-DROP POLICY IF EXISTS "Acceso total movimientos" ON public.tdc_movimientos;
-DROP POLICY IF EXISTS "Acceso total domiciliados" ON public.tdc_domiciliados;
-DROP POLICY IF EXISTS "Acceso total ajustes" ON public.tdc_ajustes_pago;
-
-CREATE POLICY "Solo usuario autenticado tarjetas" ON public.tdc_tarjetas FOR ALL USING (auth.uid() IS NOT NULL) WITH CHECK (auth.uid() IS NOT NULL);
-CREATE POLICY "Solo usuario autenticado movimientos" ON public.tdc_movimientos FOR ALL USING (auth.uid() IS NOT NULL) WITH CHECK (auth.uid() IS NOT NULL);
-CREATE POLICY "Solo usuario autenticado domiciliados" ON public.tdc_domiciliados FOR ALL USING (auth.uid() IS NOT NULL) WITH CHECK (auth.uid() IS NOT NULL);
-CREATE POLICY "Solo usuario autenticado ajustes" ON public.tdc_ajustes_pago FOR ALL USING (auth.uid() IS NOT NULL) WITH CHECK (auth.uid() IS NOT NULL);
-CREATE POLICY "Solo usuario autenticado abonos" ON public.tdc_abonos_corte FOR ALL USING (auth.uid() IS NOT NULL) WITH CHECK (auth.uid() IS NOT NULL);
-
-REVOKE ALL ON ALL TABLES IN SCHEMA public FROM anon;
-GRANT USAGE ON SCHEMA public TO authenticated;
-GRANT ALL ON ALL TABLES IN SCHEMA public TO authenticated;
-GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO authenticated;</textarea>
+  <!-- PANTALLA DE BLOQUEO / LOGIN PRIVADO (SUPABASE AUTH) -->
+  <div id="authLockScreen" class="fixed inset-0 z-50 bg-slate-950/95 backdrop-blur-md flex items-center justify-center p-4">
+    <div class="bg-white rounded-3xl max-w-md w-full shadow-2xl border border-slate-200 overflow-hidden">
+      <div class="p-6 sm:p-8 bg-gradient-to-br from-slate-900 via-slate-800 to-slate-900 text-white text-center">
+        <div class="w-14 h-14 rounded-2xl bg-emerald-500/20 border border-emerald-400/30 text-emerald-400 flex items-center justify-center mx-auto mb-3 shadow-lg">
+          <i class="fa-solid fa-shield-halved text-2xl"></i>
         </div>
-<!-- ... existing code ... -->
-  <!-- MODAL 3: Confirmación de limpieza (sin usar window.confirm) -->
-  <div id="confirmClearModal" class="hidden fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-<!-- ... existing code ... -->
-      <div class="flex justify-end gap-2 pt-2">
-        <button onclick="closeConfirmClearModal()" class="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-xl cursor-pointer">Cancelar</button>
-        <button onclick="confirmClearAllData()" class="px-4 py-2 text-xs font-semibold bg-rose-600 hover:bg-rose-700 text-white rounded-xl cursor-pointer">Sí, dejar en limpio</button>
+        <h2 class="text-xl font-extrabold tracking-tight">FinanzasMX — Acceso Privado</h2>
+        <p class="text-xs text-slate-300 mt-1">Tus tarjetas y movimientos están protegidos por autenticación en la nube.</p>
+      </div>
+
+      <form onsubmit="handleAuthLogin(event)" class="p-6 sm:p-7 space-y-4">
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1">Correo electrónico</label>
+          <div class="relative">
+            <i class="fa-solid fa-envelope absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-xs"></i>
+            <input type="email" id="loginEmailInput" required placeholder="tu-correo@ejemplo.com" class="w-full pl-9 pr-3 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900" />
+          </div>
+        </div>
+
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1">Contraseña</label>
+          <div class="relative">
+            <i class="fa-solid fa-lock absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-xs"></i>
+            <input type="password" id="loginPasswordInput" required placeholder="••••••••••••" class="w-full pl-9 pr-3 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900" />
+          </div>
+        </div>
+
+        <details id="loginSbSetupDetails" class="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs">
+          <summary class="font-bold text-slate-700 cursor-pointer select-none flex items-center justify-between">
+            <span><i class="fa-solid fa-database text-emerald-600 mr-1.5"></i>Configurar conexión Supabase (1ra vez)</span>
+            <i class="fa-solid fa-chevron-down text-[10px] text-slate-400"></i>
+          </summary>
+          <div class="mt-3 space-y-2.5">
+            <div>
+              <label class="block text-[11px] font-semibold text-slate-600 mb-1">Project URL</label>
+              <input type="url" id="loginSbUrlInput" placeholder="https://tu-proyecto.supabase.co" class="w-full px-2.5 py-2 bg-white border border-slate-300 rounded-lg text-xs font-mono text-slate-800" />
+            </div>
+            <div>
+              <label class="block text-[11px] font-semibold text-slate-600 mb-1">Publishable / Anon Key</label>
+              <input type="password" id="loginSbKeyInput" placeholder="sb_publishable_..." class="w-full px-2.5 py-2 bg-white border border-slate-300 rounded-lg text-xs font-mono text-slate-800" />
+            </div>
+          </div>
+        </details>
+
+        <div id="loginErrorMsg" class="hidden p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium"></div>
+
+        <button type="submit" id="loginSubmitBtn" class="w-full py-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-bold shadow-md transition flex items-center justify-center gap-2 cursor-pointer">
+          <i class="fa-solid fa-right-to-bracket"></i>
+          <span>Iniciar Sesión</span>
+        </button>
+
+        <div class="pt-2 border-t border-slate-100 text-center">
+          <button type="button" onclick="bypassAuthToLocalMode()" class="text-[11px] font-medium text-slate-500 hover:text-slate-800 underline cursor-pointer">
+            Entrar en Modo Local (sin nube)
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- BARRA SUPERIOR (NAVBAR) -->
+  <header class="bg-white border-b border-slate-200 sticky top-0 z-30">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
+      <div class="flex items-center gap-3">
+        <div class="w-10 h-10 rounded-xl bg-slate-900 text-white flex items-center justify-center shadow-sm">
+          <i class="fa-solid fa-credit-card text-lg text-emerald-400"></i>
+        </div>
+        <div>
+          <div class="flex items-center gap-2">
+            <h1 class="text-base sm:text-lg font-extrabold tracking-tight text-slate-900">FinanzasMX</h1>
+            <span id="demoBadge" class="hidden px-2 py-0.5 text-[11px] font-semibold rounded-full bg-amber-100 text-amber-800 border border-amber-200">
+              Datos de ejemplo
+            </span>
+            <span id="cardCountBadge" class="hidden sm:inline-block px-2 py-0.5 text-[11px] font-semibold rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+              4 tarjetas
+            </span>
+          </div>
+          <p class="text-xs text-slate-500 hidden sm:block">Control inteligente de cortes, fechas límite, MSI y domiciliaciones</p>
+        </div>
+      </div>
+
+      <!-- Acciones Rápidas -->
+      <div class="flex items-center gap-2">
+        <button onclick="openSupabaseModal()" id="cloudStatusBtn" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border transition cursor-pointer bg-slate-100 hover:bg-slate-200 text-slate-700 border-slate-200" title="Estado de conexión con Supabase">
+          <span id="cloudStatusDot" class="w-2 h-2 rounded-full bg-slate-400"></span>
+          <i class="fa-solid fa-cloud text-slate-500" id="cloudStatusIcon"></i>
+          <span id="cloudStatusText" class="hidden md:inline">Modo Local</span>
+        </button>
+
+        <button onclick="handleAuthLogout()" id="logoutBtn" class="hidden inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 transition cursor-pointer" title="Bloquear pantalla y cerrar sesión">
+          <i class="fa-solid fa-lock"></i>
+          <span class="hidden md:inline">Salir</span>
+        </button>
+
+        <button onclick="openConfigModal()" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 transition cursor-pointer" title="Configurar tarjetas y días de corte">
+          <i class="fa-solid fa-sliders"></i>
+          <span class="hidden md:inline">Configurar Cortes</span>
+        </button>
+
+        <div class="relative" id="dataMenuWrapper">
+          <button onclick="toggleDataMenu()" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 transition cursor-pointer">
+            <i class="fa-solid fa-database"></i>
+            <span class="hidden md:inline">Respaldo</span>
+            <i class="fa-solid fa-chevron-down text-[10px]"></i>
+          </button>
+          <div id="dataMenuDropdown" class="hidden absolute right-0 mt-2 w-60 bg-white rounded-2xl shadow-xl border border-slate-200 py-1.5 z-40 text-xs">
+            <button onclick="exportToCSV()" class="w-full px-4 py-2.5 text-left hover:bg-slate-50 flex items-center gap-2.5 text-slate-700 font-medium cursor-pointer">
+              <i class="fa-solid fa-file-csv text-emerald-600 w-4"></i> Exportar a CSV (Excel)
+            </button>
+            <button onclick="exportBackupJSON()" class="w-full px-4 py-2.5 text-left hover:bg-slate-50 flex items-center gap-2.5 text-slate-700 font-medium cursor-pointer">
+              <i class="fa-solid fa-download text-blue-600 w-4"></i> Descargar respaldo JSON
+            </button>
+            <label class="w-full px-4 py-2.5 text-left hover:bg-slate-50 flex items-center gap-2.5 text-slate-700 font-medium cursor-pointer">
+              <i class="fa-solid fa-upload text-indigo-600 w-4"></i> Restaurar respaldo JSON
+              <input type="file" id="importJsonInput" accept=".json" class="hidden" onchange="importBackupJSON(event)" />
+            </label>
+            <div class="border-t border-slate-100 my-1"></div>
+            <button onclick="requestClearAllData()" class="w-full px-4 py-2.5 text-left hover:bg-rose-50 flex items-center gap-2.5 text-rose-600 font-medium cursor-pointer">
+              <i class="fa-solid fa-trash-can text-rose-500 w-4"></i> Limpiar todo (dejar en cero)
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <!-- NOTIFICACIÓN FLOTANTE (TOAST) -->
+  <div id="toastNotification" class="fixed bottom-5 right-5 z-50 hidden transform transition-all duration-300">
+    <div id="toastInner" class="bg-slate-900 text-white px-4 py-3 rounded-2xl shadow-xl flex items-center gap-3 text-xs font-medium border border-slate-700">
+      <i id="toastIcon" class="fa-solid fa-circle-check text-emerald-400 text-base"></i>
+      <span id="toastMessage">Operación completada</span>
+    </div>
+  </div>
+
+  <!-- CONTENIDO PRINCIPAL -->
+  <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+
+    <!-- RESUMEN DE TARJETAS -->
+    <section>
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
+        <div>
+          <h2 class="text-base font-bold text-slate-900">Resumen por Tarjeta — Ciclo Actual</h2>
+          <p class="text-xs text-slate-500">Haz clic en una tarjeta para filtrar sus movimientos, abonar cortes cerrados o ajustar fechas límite.</p>
+        </div>
+        <div class="flex items-center gap-2 bg-white px-3 py-1.5 rounded-xl border border-slate-200 shadow-2xs self-start sm:self-auto">
+          <span class="text-xs text-slate-500 font-medium">Fecha de referencia:</span>
+          <input type="date" id="referenceDateInput" onchange="handleReferenceDateChange()" class="text-xs font-semibold text-slate-800 bg-transparent focus:outline-none cursor-pointer" />
+          <button onclick="setReferenceDateToday()" class="text-[11px] font-semibold px-2 py-0.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 cursor-pointer">
+            Hoy
+          </button>
+        </div>
+      </div>
+
+      <div id="cardsGrid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4"></div>
+    </section>
+
+    <!-- FORMULARIO DE REGISTRO RÁPIDO -->
+    <section class="bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-hidden">
+      <div class="px-5 py-4 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-slate-50/60">
+        <div class="flex items-center gap-2.5">
+          <div class="w-8 h-8 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center">
+            <i class="fa-solid fa-plus"></i>
+          </div>
+          <div>
+            <h3 class="text-sm font-bold text-slate-900">Registrar Nuevo Movimiento</h3>
+            <p class="text-xs text-slate-500">El sistema asignará automáticamente el periodo de corte según la fecha de compra.</p>
+          </div>
+        </div>
+        <div id="liveCyclePreview" class="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-indigo-50 border border-indigo-100 text-indigo-800 text-xs font-semibold">
+          <i class="fa-regular fa-calendar-check"></i>
+          <span>Calculando corte...</span>
+        </div>
+      </div>
+
+      <form id="expenseForm" onsubmit="handleAddExpense(event)" class="p-5 space-y-4">
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-4">
+          <div class="lg:col-span-3">
+            <label class="block text-xs font-semibold text-slate-700 mb-1">Tarjeta de Crédito</label>
+            <select id="expCardId" onchange="updateLiveCyclePreview()" required class="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-slate-900"></select>
+          </div>
+
+          <div class="lg:col-span-2">
+            <label class="block text-xs font-semibold text-slate-700 mb-1">Fecha de Compra</label>
+            <input type="date" id="expDate" onchange="updateLiveCyclePreview()" required class="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-slate-900" />
+          </div>
+
+          <div class="lg:col-span-4">
+            <label class="block text-xs font-semibold text-slate-700 mb-1">Concepto / Comercio</label>
+            <input type="text" id="expConcept" placeholder="Ej. Súper, Gasolina, Farmacia, Amazon..." required class="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-slate-900" />
+          </div>
+
+          <div class="lg:col-span-3">
+            <label class="block text-xs font-semibold text-slate-700 mb-1">Importe Total ($ MXN)</label>
+            <div class="relative">
+              <span class="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-xs font-bold">$</span>
+              <input type="number" id="expAmount" step="0.01" min="0.01" placeholder="0.00" oninput="updateLiveCyclePreview()" required class="w-full pl-7 pr-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-900 tabular-nums focus:outline-none focus:ring-2 focus:ring-slate-900" />
+            </div>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-4 items-end pt-1">
+          <div class="lg:col-span-3">
+            <label class="block text-xs font-semibold text-slate-700 mb-1">Modalidad</label>
+            <select id="expType" onchange="toggleMsiFields()" class="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-slate-900">
+              <option value="contado">1 pago (Contado / Revolvente)</option>
+              <option value="msi">Meses Sin Intereses (MSI)</option>
+              <option value="domiciliado">Cargo Domiciliado Recurrente</option>
+            </select>
+          </div>
+
+          <div id="msiFieldsContainer" class="hidden lg:col-span-4 grid grid-cols-2 gap-3 bg-indigo-50/70 p-2.5 rounded-xl border border-indigo-100">
+            <div>
+              <label class="block text-[11px] font-semibold text-indigo-900 mb-1">Plazo (Meses)</label>
+              <select id="expMsiMonths" onchange="updateLiveCyclePreview()" class="w-full px-2.5 py-1.5 bg-white border border-indigo-200 rounded-lg text-xs font-bold text-indigo-950">
+                <option value="3">3 MSI</option>
+                <option value="6" selected>6 MSI</option>
+                <option value="9">9 MSI</option>
+                <option value="12">12 MSI</option>
+                <option value="15">15 MSI</option>
+                <option value="18">18 MSI</option>
+                <option value="24">24 MSI</option>
+              </select>
+            </div>
+            <div>
+              <label class="block text-[11px] font-semibold text-indigo-900 mb-1">Mensualidad inicial</label>
+              <input type="number" id="expMsiStart" min="1" max="24" value="1" oninput="updateLiveCyclePreview()" class="w-full px-2.5 py-1.5 bg-white border border-indigo-200 rounded-lg text-xs font-bold text-indigo-950" />
+            </div>
+          </div>
+
+          <div class="lg:col-span-3 flex items-center">
+            <label class="w-full flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl border border-amber-200 bg-amber-50/70 hover:bg-amber-50 cursor-pointer select-none transition">
+              <input type="checkbox" id="expForMom" class="w-4 h-4 rounded text-amber-600 focus:ring-amber-500 border-amber-300 cursor-pointer" />
+              <div class="leading-tight">
+                <span class="text-xs font-bold text-amber-900 block">Compra para Mamá</span>
+                <span class="text-[10px] text-amber-700">Separar en su estado de cuenta</span>
+              </div>
+            </label>
+          </div>
+
+          <div class="lg:col-span-2 lg:col-start-11">
+            <button type="submit" class="w-full py-2.5 px-4 bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold rounded-xl shadow-sm transition flex items-center justify-center gap-2 cursor-pointer">
+              <i class="fa-solid fa-check"></i>
+              <span>Guardar Cargo</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="flex items-center justify-between pt-1 text-[11px] text-slate-500">
+          <label class="inline-flex items-center gap-2 cursor-pointer">
+            <input type="checkbox" id="expBeforeCutDawn" onchange="updateLiveCyclePreview()" class="rounded border-slate-300 text-slate-900 focus:ring-slate-900" />
+            <span>Compra realizada <strong>antes del cierre de sistema</strong> en el mismo día de corte (entra al corte de hoy)</span>
+          </label>
+        </div>
+      </form>
+    </section>
+
+    <!-- NAVEGACIÓN POR PESTAÑAS Y FILTROS -->
+    <section class="bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-hidden">
+      <div class="border-b border-slate-200 px-4 sm:px-6 pt-3 flex flex-wrap items-center justify-between gap-3 bg-slate-50/60">
+        <div class="flex items-center gap-1 sm:gap-2 overflow-x-auto">
+          <button onclick="switchTab('movimientos')" id="tabBtn-movimientos" class="tab-btn px-4 py-2.5 text-xs font-bold rounded-t-xl border-b-2 border-slate-900 text-slate-900 bg-white flex items-center gap-2 cursor-pointer whitespace-nowrap">
+            <i class="fa-solid fa-list-ul"></i>
+            <span>Movimientos y Cortes</span>
+            <span id="badgeCountMovimientos" class="px-1.5 py-0.5 text-[10px] rounded-full bg-slate-900 text-white">0</span>
+          </button>
+
+          <button onclick="switchTab('mama')" id="tabBtn-mama" class="tab-btn px-4 py-2.5 text-xs font-semibold rounded-t-xl border-b-2 border-transparent text-slate-500 hover:text-slate-800 flex items-center gap-2 cursor-pointer whitespace-nowrap">
+            <i class="fa-solid fa-heart text-amber-500"></i>
+            <span>Compras para Mamá</span>
+            <span id="badgeCountMama" class="px-1.5 py-0.5 text-[10px] rounded-full bg-amber-100 text-amber-800 font-bold">0</span>
+          </button>
+
+          <button onclick="switchTab('domiciliados')" id="tabBtn-domiciliados" class="tab-btn px-4 py-2.5 text-xs font-semibold rounded-t-xl border-b-2 border-transparent text-slate-500 hover:text-slate-800 flex items-center gap-2 cursor-pointer whitespace-nowrap">
+            <i class="fa-solid fa-rotate text-indigo-500"></i>
+            <span>Domiciliados y MSI Activos</span>
+            <span id="badgeCountDomiciliados" class="px-1.5 py-0.5 text-[10px] rounded-full bg-indigo-100 text-indigo-800 font-bold">0</span>
+          </button>
+        </div>
+
+        <div class="pb-2 sm:pb-0 flex items-center gap-3 text-xs">
+          <span class="text-slate-500">Suma vista actual:</span>
+          <span id="filteredTotalDisplay" class="font-extrabold text-sm text-slate-900 tabular-nums bg-emerald-50 text-emerald-800 px-3 py-1 rounded-xl border border-emerald-200">$0.00</span>
+        </div>
+      </div>
+
+      <!-- CONTENIDO PESTAÑA 1: MOVIMIENTOS Y CORTES -->
+      <div id="tabContent-movimientos" class="p-4 sm:p-6 space-y-4">
+        <div class="grid grid-cols-2 sm:grid-cols-5 gap-3">
+          <div>
+            <label class="block text-[11px] font-semibold text-slate-500 uppercase mb-1">Filtrar Tarjeta</label>
+            <select id="filterCard" onchange="renderCardsDashboard(); renderMovementsTable();" class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-800">
+              <option value="all">Todas las tarjetas</option>
+            </select>
+          </div>
+
+          <div>
+            <label class="block text-[11px] font-semibold text-slate-500 uppercase mb-1">Periodo de Corte</label>
+            <select id="filterCycle" onchange="renderMovementsTable()" class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-800">
+              <option value="current">Corte actual (en curso)</option>
+              <option value="previous">Corte anterior (por pagar / pasado)</option>
+              <option value="next">Siguiente corte (próximo mes)</option>
+              <option value="all">Todos los movimientos</option>
+            </select>
+          </div>
+
+          <div>
+            <label class="block text-[11px] font-semibold text-slate-500 uppercase mb-1">Titular</label>
+            <select id="filterOwner" onchange="renderMovementsTable()" class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-800">
+              <option value="all">Todos (Míos + Mamá)</option>
+              <option value="mine">Solo Míos</option>
+              <option value="mom">Solo Mamá</option>
+            </select>
+          </div>
+
+          <div>
+            <label class="block text-[11px] font-semibold text-slate-500 uppercase mb-1">Modalidad</label>
+            <select id="filterType" onchange="renderMovementsTable()" class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-800">
+              <option value="all">Todas</option>
+              <option value="contado">Contado (1 pago)</option>
+              <option value="msi">Meses Sin Intereses</option>
+              <option value="domiciliado">Domiciliados</option>
+            </select>
+          </div>
+
+          <div class="col-span-2 sm:col-span-1">
+            <label class="block text-[11px] font-semibold text-slate-500 uppercase mb-1">Buscar</label>
+            <div class="relative">
+              <i class="fa-solid fa-magnifying-glass absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-xs"></i>
+              <input type="search" id="filterSearch" name="search_concept_filter" autocomplete="off" data-lpignore="true" oninput="renderMovementsTable()" placeholder="Comercio..." class="w-full pl-8 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-slate-900" />
+            </div>
+          </div>
+        </div>
+
+        <div class="overflow-x-auto rounded-xl border border-slate-200">
+          <table class="w-full text-left border-collapse">
+            <thead>
+              <tr class="bg-slate-50 border-b border-slate-200 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+                <th class="py-3 px-3.5">Fecha</th>
+                <th class="py-3 px-3.5">Tarjeta</th>
+                <th class="py-3 px-3.5">Concepto</th>
+                <th class="py-3 px-3.5">Modalidad</th>
+                <th class="py-3 px-3.5">Fecha de Corte</th>
+                <th class="py-3 px-3.5">Fecha Pago</th>
+                <th class="py-3 px-3.5 text-right">Importe</th>
+                <th class="py-3 px-3.5 text-center">Acciones</th>
+              </tr>
+            </thead>
+            <tbody id="movementsTableBody" class="divide-y divide-slate-100 text-xs"></tbody>
+            <tfoot id="movementsTableFoot" class="bg-slate-900 text-white text-xs font-bold">
+              <tr>
+                <td colspan="6" class="py-3 px-4 text-right uppercase tracking-wider text-slate-300">Total de movimientos mostrados:</td>
+                <td id="tableFooterTotal" class="py-3 px-3.5 text-right text-sm text-emerald-400 tabular-nums">$0.00</td>
+                <td></td>
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+      </div>
+
+      <!-- CONTENIDO PESTAÑA 2: COMPRAS PARA MAMÁ -->
+      <div id="tabContent-mama" class="hidden p-4 sm:p-6 space-y-5">
+        <div class="bg-amber-50 border border-amber-200 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div class="flex items-start gap-3">
+            <div class="w-10 h-10 rounded-xl bg-amber-500 text-white flex items-center justify-center shrink-0">
+              <i class="fa-solid fa-heart text-lg"></i>
+            </div>
+            <div>
+              <h3 class="text-sm font-bold text-amber-950">Estado de Cuenta Separado — Compras de Mamá</h3>
+              <p class="text-xs text-amber-800 mt-0.5">Desglose exacto de sus compras y mensualidades MSI vigentes en cada tarjeta.</p>
+            </div>
+          </div>
+          <div class="flex items-center gap-2 shrink-0">
+            <select id="momCycleFilter" onchange="renderMomSection()" class="px-3 py-2 bg-white border border-amber-300 rounded-xl text-xs font-bold text-amber-950">
+              <option value="current">Corte Actual</option>
+              <option value="previous">Corte Anterior</option>
+              <option value="next">Próximo Corte</option>
+              <option value="all">Historial Completo</option>
+            </select>
+            <button onclick="copyMomSummaryToClipboard()" class="px-3.5 py-2 bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold rounded-xl shadow-2xs flex items-center gap-1.5 cursor-pointer">
+              <i class="fa-regular fa-copy"></i>
+              <span>Copiar resumen WhatsApp</span>
+            </button>
+          </div>
+        </div>
+
+        <div id="momCardsSummaryGrid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4"></div>
+
+        <div class="overflow-x-auto rounded-xl border border-slate-200">
+          <table class="w-full text-left border-collapse">
+            <thead>
+              <tr class="bg-amber-50/70 border-b border-amber-200 text-[11px] font-bold text-amber-950 uppercase tracking-wider">
+                <th class="py-3 px-3.5">Fecha Compra</th>
+                <th class="py-3 px-3.5">Tarjeta</th>
+                <th class="py-3 px-3.5">Concepto</th>
+                <th class="py-3 px-3.5">Plan / MSI</th>
+                <th class="py-3 px-3.5">Corte</th>
+                <th class="py-3 px-3.5">Límite de Pago</th>
+                <th class="py-3 px-3.5 text-right">Monto del Corte</th>
+              </tr>
+            </thead>
+            <tbody id="momTableBody" class="divide-y divide-slate-100 text-xs"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- CONTENIDO PESTAÑA 3: DOMICILIADOS Y MSI ACTIVOS -->
+      <div id="tabContent-domiciliados" class="hidden p-4 sm:p-6 space-y-6">
+        <div class="space-y-3">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <h3 class="text-sm font-bold text-slate-900">Cargos Domiciliados Recurrentes</h3>
+              <p class="text-xs text-slate-500">Proyecta automáticamente tus suscripciones al corte actual con un clic.</p>
+            </div>
+            <button onclick="openAddDomiciliadoModal()" class="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-xl shadow-2xs inline-flex items-center gap-1.5 self-start cursor-pointer">
+              <i class="fa-solid fa-plus"></i>
+              <span>Nuevo Domiciliado</span>
+            </button>
+          </div>
+          <div id="domiciliadosGrid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4"></div>
+        </div>
+
+        <div class="space-y-3 pt-4 border-t border-slate-200">
+          <div>
+            <h3 class="text-sm font-bold text-slate-900">Compras a Meses Sin Intereses (MSI)</h3>
+            <p class="text-xs text-slate-500">Seguimiento automático de mensualidades pagadas y pendientes.</p>
+          </div>
+          <div id="msiActiveGrid" class="grid grid-cols-1 md:grid-cols-2 gap-4"></div>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <footer class="bg-white border-t border-slate-200 py-4 px-4 text-center text-xs text-slate-500">
+    FinanzasMX — Arquitectura Modular · Sincronizado con PostgreSQL en Supabase.
+  </footer>
+
+  <!-- MODAL 1: Ajustar Fecha Límite de Pago -->
+  <div id="dueDateModal" class="hidden fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-md w-full shadow-2xl border border-slate-200 overflow-hidden">
+      <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between bg-slate-50">
+        <h3 class="text-sm font-bold text-slate-900">Ajustar Fecha Límite de Pago</h3>
+        <button onclick="closeDueDateModal()" class="text-slate-400 hover:text-slate-700 cursor-pointer"><i class="fa-solid fa-xmark"></i></button>
+      </div>
+      <div class="p-5 space-y-4 text-xs">
+        <p class="text-slate-600 leading-relaxed">Ajusta aquí la fecha exacta que marca tu estado de cuenta si cayó en día inhábil:</p>
+        <div class="bg-slate-50 p-3 rounded-xl border border-slate-200 space-y-1">
+          <div><span class="text-slate-500">Tarjeta:</span> <strong id="modalDueCardName" class="text-slate-900"></strong></div>
+          <div><span class="text-slate-500">Fecha de Corte:</span> <strong id="modalDueCutDate" class="text-slate-900"></strong></div>
+        </div>
+        <div>
+          <label class="block font-bold text-slate-700 mb-1">Nueva Fecha Límite de Pago</label>
+          <input type="date" id="modalDueNewDate" class="w-full px-3 py-2.5 border border-slate-300 rounded-xl font-bold text-slate-900" />
+        </div>
+        <div class="flex items-center justify-between pt-2">
+          <button onclick="resetDueDateOverride()" class="text-rose-600 hover:underline font-semibold cursor-pointer">Restaurar cálculo automático</button>
+          <div class="flex gap-2">
+            <button onclick="closeDueDateModal()" class="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 font-semibold text-slate-700 cursor-pointer">Cancelar</button>
+            <button onclick="saveDueDateOverride()" class="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 font-semibold text-white cursor-pointer">Guardar Fecha</button>
+          </div>
+        </div>
       </div>
     </div>
   </div>
 
-  <!-- MODAL 3B: Registrar Abono o Liquidación de un Corte Cerrado -->
+  <!-- MODAL 2: Configurar Tarjetas -->
+  <div id="configModal" class="hidden fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-lg w-full shadow-2xl border border-slate-200 overflow-hidden">
+      <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between bg-slate-50">
+        <h3 class="text-sm font-bold text-slate-900">Configuración de Tarjetas y Días de Corte</h3>
+        <button onclick="closeConfigModal()" class="text-slate-400 hover:text-slate-700 cursor-pointer"><i class="fa-solid fa-xmark"></i></button>
+      </div>
+      <div class="p-5 space-y-4 text-xs max-h-[75vh] overflow-y-auto" id="configCardsList"></div>
+      <div class="px-5 py-3.5 border-t border-slate-100 bg-slate-50 flex justify-end gap-2">
+        <button onclick="closeConfigModal()" class="px-4 py-2 rounded-xl bg-slate-200 hover:bg-slate-300 font-semibold text-slate-800 text-xs cursor-pointer">Cancelar</button>
+        <button onclick="saveCardsConfig()" class="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 font-semibold text-white text-xs cursor-pointer">Guardar Cambios</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL 3: Nuevo Cargo Domiciliado -->
+  <div id="domiciliadoModal" class="hidden fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-md w-full shadow-2xl border border-slate-200 overflow-hidden">
+      <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between bg-slate-50">
+        <h3 class="text-sm font-bold text-slate-900">Registrar Cargo Domiciliado Recurrente</h3>
+        <button onclick="closeAddDomiciliadoModal()" class="text-slate-400 hover:text-slate-700 cursor-pointer"><i class="fa-solid fa-xmark"></i></button>
+      </div>
+      <form onsubmit="handleSaveDomiciliado(event)" class="p-5 space-y-4 text-xs">
+        <div>
+          <label class="block font-bold text-slate-700 mb-1">Tarjeta donde se carga</label>
+          <select id="domCardId" required class="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl font-semibold"></select>
+        </div>
+        <div>
+          <label class="block font-bold text-slate-700 mb-1">Servicio / Comercio</label>
+          <input type="text" id="domConcept" placeholder="Ej. Netflix, Telcel, Gimnasio..." required class="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl font-medium" />
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block font-bold text-slate-700 mb-1">Monto Mensual ($)</label>
+            <input type="number" id="domAmount" step="0.01" min="0.01" required class="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl font-bold" />
+          </div>
+          <div>
+            <label class="block font-bold text-slate-700 mb-1">Día del mes</label>
+            <input type="number" id="domDay" min="1" max="31" value="15" required class="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl font-bold" />
+          </div>
+        </div>
+        <label class="flex items-center gap-2 cursor-pointer pt-1">
+          <input type="checkbox" id="domForMom" class="rounded text-amber-600" />
+          <span class="font-semibold text-slate-700">Este servicio domiciliado corresponde a Mamá</span>
+        </label>
+        <div class="flex justify-end gap-2 pt-2">
+          <button type="button" onclick="closeAddDomiciliadoModal()" class="px-4 py-2 rounded-xl bg-slate-100 font-semibold text-slate-700 cursor-pointer">Cancelar</button>
+          <button type="submit" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 font-semibold text-white cursor-pointer">Guardar Domiciliado</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL 4: Confirmación de Limpieza -->
+  <div id="confirmClearModal" class="hidden fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-sm w-full shadow-2xl border border-slate-200 p-5 space-y-4 text-xs">
+      <div class="flex items-center gap-3 text-rose-600">
+        <div class="w-10 h-10 rounded-xl bg-rose-100 flex items-center justify-center shrink-0">
+          <i class="fa-solid fa-triangle-exclamation text-lg"></i>
+        </div>
+        <div>
+          <h3 class="text-sm font-bold text-slate-900">¿Eliminar todos los movimientos?</h3>
+          <p class="text-slate-500 mt-0.5">Se conservarán tus tarjetas configuradas, pero se vaciarán todos los cargos.</p>
+        </div>
+      </div>
+      <div class="flex justify-end gap-2 pt-2">
+        <button onclick="closeConfirmClearModal()" class="px-4 py-2 rounded-xl bg-slate-100 font-semibold text-slate-700 cursor-pointer">Cancelar</button>
+        <button onclick="executeClearAllData()" class="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 font-semibold text-white cursor-pointer">Sí, dejar en cero</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL 4B: Registrar Abono o Liquidación de un Corte Cerrado -->
   <div id="cyclePaymentModal" class="hidden fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
     <div class="bg-white rounded-2xl max-w-md w-full shadow-2xl border border-slate-200 overflow-hidden">
       <div class="px-5 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50">
@@ -72,12 +620,12 @@ GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO authenticated;</textarea>
             <input type="number" id="payCycleAmountInput" step="0.01" min="0" placeholder="0.00" class="w-full pl-7 pr-3 py-2.5 bg-white border border-slate-300 rounded-xl text-sm font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-600" />
           </div>
           <div class="flex flex-wrap gap-1.5 mt-2">
-          <div class="col-span-2 sm:col-span-1">
-            <label class="block text-[11px] font-semibold text-slate-500 uppercase mb-1">Buscar</label>
-            <div class="relative">
-              <i class="fa-solid fa-magnifying-glass absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-xs"></i>
-              <input type="search" id="filterSearch" name="search_concept_filter" autocomplete="off" data-lpignore="true" oninput="renderMovementsTable()" placeholder="Comercio..." class="w-full pl-8 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-slate-900" />
-            </div>
+            <button type="button" onclick="fillFullCyclePayment()" class="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-[11px] font-bold cursor-pointer">
+              Liquidar 100% del corte
+            </button>
+            <button type="button" onclick="clearCyclePaymentAmount()" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 text-[11px] font-semibold cursor-pointer">
+              Dejar en $0.00
+            </button>
           </div>
         </div>
       </div>
@@ -87,301 +635,74 @@ GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO authenticated;</textarea>
       </div>
     </div>
   </div>
-<!-- ... existing code ... -->
-    const SAMPLE_DATA = {
-      isDemo: false,
-      cards: JSON.parse(JSON.stringify(DEFAULT_CARDS)),
-      dueDateOverrides: {},
-      cyclePayments: {},
-      domiciliados: [],
-      expenses: []
-    };
 
-    let appState = {
-      isDemo: false,
-      cards: JSON.parse(JSON.stringify(DEFAULT_CARDS)),
-      dueDateOverrides: {},
-      cyclePayments: {},
-      domiciliados: [],
-      expenses: []
-    };
-<!-- ... existing code ... -->
-    async function pullFromSupabase() {
-      if (!sbClient) return false;
-      try {
-        const [resCards, resMovs, resDoms, resOverrides, resPayments] = await Promise.all([
-          sbClient.from('tdc_tarjetas').select('*'),
-          sbClient.from('tdc_movimientos').select('*').order('fecha', { ascending: true }),
-          sbClient.from('tdc_domiciliados').select('*'),
-          sbClient.from('tdc_ajustes_pago').select('*'),
-          sbClient.from('tdc_abonos_corte').select('*')
-        ]);
+  <!-- MODAL 5: Conexión a Base de Datos PostgreSQL en Supabase -->
+  <div id="supabaseModal" class="hidden fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-2xl w-full shadow-2xl border border-slate-200 overflow-hidden">
+      <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between bg-slate-50">
+        <div class="flex items-center gap-2.5">
+          <div class="w-8 h-8 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center">
+            <i class="fa-solid fa-database"></i>
+          </div>
+          <div>
+            <h3 class="text-sm font-bold text-slate-900">Conexión con Supabase (PostgreSQL)</h3>
+            <p class="text-[11px] text-slate-500">Sincroniza tus tarjetas, movimientos, MSI, domiciliados y abonos en la nube.</p>
+          </div>
+        </div>
+        <button onclick="closeSupabaseModal()" class="text-slate-400 hover:text-slate-700 cursor-pointer"><i class="fa-solid fa-xmark"></i></button>
+      </div>
 
-        if (resCards.error || resMovs.error) return false;
-<!-- ... existing code ... -->
-        const ovMap = {};
-        (resOverrides.data || []).forEach(r => {
-          ovMap[r.override_key] = r.due_date;
-        });
-        appState.dueDateOverrides = ovMap;
+      <div class="p-5 space-y-4 text-xs max-h-[80vh] overflow-y-auto">
+        <div class="space-y-2">
+          <div class="flex items-center justify-between">
+            <span class="font-bold text-slate-800">Script SQL de Tablas y Seguridad RLS</span>
+            <button onclick="copySupabaseSQL()" class="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-semibold text-[11px] flex items-center gap-1.5 cursor-pointer">
+              <i class="fa-regular fa-copy"></i> Copiar Script SQL
+            </button>
+          </div>
+          <textarea id="supabaseSqlCode" readonly rows="6" class="w-full p-3 bg-slate-900 text-emerald-300 font-mono text-[11px] rounded-xl border border-slate-700 focus:outline-none">CREATE TABLE IF NOT EXISTS public.tdc_abonos_corte (
+  cycle_key TEXT PRIMARY KEY,
+  paid_amount NUMERIC(12,2) NOT NULL DEFAULT 0,
+  is_paid BOOLEAN NOT NULL DEFAULT FALSE
+);
+ALTER TABLE public.tdc_abonos_corte ENABLE ROW LEVEL SECURITY;
+CREATE POLICY "Solo usuario autenticado abonos" ON public.tdc_abonos_corte FOR ALL USING (auth.uid() IS NOT NULL) WITH CHECK (auth.uid() IS NOT NULL);
+GRANT ALL ON TABLE public.tdc_abonos_corte TO authenticated;</textarea>
+        </div>
 
-        const payMap = {};
-        if (!resPayments.error && resPayments.data) {
-          resPayments.data.forEach(r => {
-            payMap[r.cycle_key] = {
-              paidAmount: Number(r.paid_amount) || 0,
-              isPaid: Boolean(r.is_paid)
-            };
-          });
-        }
-        appState.cyclePayments = payMap;
-        appState.isDemo = false;
-
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(appState));
-        return true;
-      } catch (err) {
-        console.error('Error leyendo de Supabase:', err);
-        return false;
-      }
-    }
-
-    async function pushLocalDataToSupabase(silent = false) {
-      if (!sbClient) return;
-      try {
-        const cardsRows = appState.cards.map(c => ({
-<!-- ... existing code ... -->
-        if (ovKeys.length > 0) {
-          const ovRows = ovKeys.map(k => ({
-            override_key: k,
-            due_date: appState.dueDateOverrides[k]
-          }));
-          await sbClient.from('tdc_ajustes_pago').upsert(ovRows);
-        }
-
-        const payKeys = Object.keys(appState.cyclePayments || {});
-        if (payKeys.length > 0) {
-          const payRows = payKeys.map(k => ({
-            cycle_key: k,
-            paid_amount: Number(appState.cyclePayments[k].paidAmount) || 0,
-            is_paid: Boolean(appState.cyclePayments[k].isPaid)
-          }));
-          await sbClient.from('tdc_abonos_corte').upsert(payRows);
-        }
-
-        if (!silent) showToast('Datos sincronizados correctamente con Supabase.');
-      } catch (err) {
-        console.error('Error sincronizando con Supabase:', err);
-        showToast('Error al sincronizar cambios con la nube.', 'error');
-      }
-    }
-
-    function loadState() {
-      try {
-        const raw = localStorage.getItem(STORAGE_KEY);
-        if (raw) {
-          appState = JSON.parse(raw);
-          if (!appState.cards || appState.cards.length === 0) {
-            appState.cards = JSON.parse(JSON.stringify(DEFAULT_CARDS));
-          }
-          if (!appState.dueDateOverrides) appState.dueDateOverrides = {};
-          if (!appState.cyclePayments) appState.cyclePayments = {};
-          if (!appState.expenses) appState.expenses = [];
-          if (!appState.domiciliados) appState.domiciliados = [];
-        } else {
-<!-- ... existing code ... -->
-    function getCardCycleInfo(card, refISO) {
-      const refDt = parseISO(refISO || getTodayISO());
-      let cutYear = refDt.getFullYear();
-      let cutMonth = refDt.getMonth();
-
-      if (refDt.getDate() >= card.cutDay) {
-        cutMonth += 1;
-      }
-
-      const currentCutISO = buildClampedDateISO(cutYear, cutMonth, card.cutDay);
-      const nextCutISO = buildClampedDateISO(cutYear, cutMonth + 1, card.cutDay);
-      const prevCutISO = buildClampedDateISO(cutYear, cutMonth - 1, card.cutDay);
-
-      const overrideKey = `${card.id}_${currentCutISO}`;
-      const isOverridden = Boolean(appState.dueDateOverrides[overrideKey]);
-      const dueISO = appState.dueDateOverrides[overrideKey] || addDaysISO(currentCutISO, card.graceDays);
-
-      const prevOverrideKey = `${card.id}_${prevCutISO}`;
-      const prevIsOverridden = Boolean(appState.dueDateOverrides[prevOverrideKey]);
-      const prevDueISO = appState.dueDateOverrides[prevOverrideKey] || addDaysISO(prevCutISO, card.graceDays);
-
-      const diffMs = parseISO(currentCutISO).getTime() - refDt.getTime();
-      const daysToCut = Math.round(diffMs / (1000 * 60 * 60 * 24));
-
-      const prevDueDiffMs = parseISO(prevDueISO).getTime() - refDt.getTime();
-      const daysToPrevDue = Math.round(prevDueDiffMs / (1000 * 60 * 60 * 24));
-
-      return {
-        currentCutISO,
-        nextCutISO,
-        prevCutISO,
-        dueISO,
-        isOverridden,
-        daysToCut,
-        prevDueISO,
-        prevIsOverridden,
-        daysToPrevDue
-      };
-    }
-<!-- ... existing code ... -->
-    function renderCardsDashboard() {
-      const grid = document.getElementById('cardsGrid');
-      const selectedFilterCard = document.getElementById('filterCard').value;
-
-      grid.innerHTML = appState.cards.map(card => {
-        const info = getCardCycleInfo(card, referenceDateStr);
-        let cycleTotal = 0;
-        let momCycleTotal = 0;
-        let movCount = 0;
-
-        let prevCycleTotal = 0;
-        let prevMovCount = 0;
-
-        appState.expenses.forEach(exp => {
-          if (exp.cardId !== card.id) return;
-          const res = getExpenseAmountForCycle(exp, info.currentCutISO, card.cutDay);
-          if (res.applies) {
-            cycleTotal += res.amount;
-            if (exp.forMom) momCycleTotal += res.amount;
-            movCount++;
-          }
-          const prevRes = getExpenseAmountForCycle(exp, info.prevCutISO, card.cutDay);
-          if (prevRes.applies) {
-            prevCycleTotal += prevRes.amount;
-            prevMovCount++;
-          }
-        });
-
-        const prevCycleKey = `${card.id}_${info.prevCutISO}`;
-        const prevPayInfo = (appState.cyclePayments && appState.cyclePayments[prevCycleKey]) || { paidAmount: 0, isPaid: false };
-        const prevRemaining = Math.max(0, prevCycleTotal - prevPayInfo.paidAmount);
-        const isPrevFullyPaid = prevCycleTotal > 0 && prevRemaining <= 0.01;
-        const showClosedStatementBox = prevCycleTotal > 0 && (info.daysToPrevDue >= -5 || !isPrevFullyPaid);
-
-        const isSelected = selectedFilterCard === card.id;
-        const ringClass = isSelected ? 'ring-4 ring-slate-900/30 scale-[1.01]' : '';
-
-        return `
-          <div onclick="selectCardFilter('${card.id}')" class="card-hover cursor-pointer rounded-2xl bg-gradient-to-br ${card.gradient} text-white p-4 shadow-md flex flex-col justify-between relative overflow-hidden ${ringClass}">
-            <div class="flex items-start justify-between gap-2">
-              <div>
-                <span class="text-[11px] uppercase tracking-wider text-white/75 font-semibold block">${escapeHTML(card.bank)}</span>
-                <h3 class="text-base font-extrabold tracking-tight">${escapeHTML(card.name)}</h3>
-              </div>
-              <span class="px-2.5 py-1 rounded-xl bg-white/15 backdrop-blur-xs text-[11px] font-bold">
-                Corte día ${card.cutDay}
-              </span>
+        <div class="space-y-3 pt-2 border-t border-slate-200">
+          <div class="grid grid-cols-1 gap-3">
+            <div>
+              <label class="block font-semibold text-slate-600 mb-1">Project URL</label>
+              <input type="url" id="sbUrlInput" placeholder="https://tu-proyecto.supabase.co" class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl font-mono text-xs text-slate-800" />
             </div>
-
-            ${showClosedStatementBox ? `
-              <div onclick="event.stopPropagation(); viewClosedCycleMovements('${card.id}')" class="mt-3 p-2.5 rounded-xl ${isPrevFullyPaid ? 'bg-emerald-950/45 border border-emerald-300/40' : 'bg-black/30 border border-amber-300/60'} text-xs space-y-1.5">
-                <div class="flex items-center justify-between gap-1">
-                  <span class="text-[10px] font-extrabold uppercase tracking-wider ${isPrevFullyPaid ? 'text-emerald-200' : 'text-amber-200'}">
-                    ${isPrevFullyPaid ? '<i class="fa-solid fa-circle-check mr-1"></i>Corte Pagado' : '<i class="fa-solid fa-clock mr-1"></i>Corte Cerrado x Pagar'}
-                  </span>
-                  <span class="text-[10px] text-white/80 font-semibold">${formatExcelDate(info.prevCutISO)}</span>
-                </div>
-                <div class="flex items-baseline justify-between">
-                  <div>
-                    <div class="text-lg font-extrabold leading-tight">${formatCurrency(isPrevFullyPaid ? prevCycleTotal : prevRemaining)}</div>
-                    ${prevPayInfo.paidAmount > 0 && !isPrevFullyPaid ? `<span class="text-[10px] text-emerald-200 block">Abonado: ${formatCurrency(prevPayInfo.paidAmount)} de ${formatCurrency(prevCycleTotal)}</span>` : `<span class="text-[10px] text-white/75 block">${prevMovCount} mov(s) · Vence ${formatExcelDate(info.prevDueISO)}</span>`}
-                  </div>
-                  <div class="flex items-center gap-1">
-                    <button type="button" onclick="event.stopPropagation(); openDueDateModal('${card.id}', '${info.prevCutISO}', '${info.prevDueISO}')" class="px-2 py-1 rounded-lg bg-white/15 hover:bg-white/25 text-[10px] font-semibold text-white cursor-pointer" title="Ajustar fecha límite del corte cerrado">
-                      <i class="fa-regular fa-calendar"></i>
-                    </button>
-                    <button type="button" onclick="event.stopPropagation(); openCyclePaymentModal('${card.id}', '${info.prevCutISO}', ${prevCycleTotal})" class="px-2 py-1 rounded-lg ${isPrevFullyPaid ? 'bg-emerald-500/30 text-emerald-100' : 'bg-amber-400 text-slate-950 hover:bg-amber-300'} text-[10px] font-extrabold cursor-pointer">
-                      ${isPrevFullyPaid ? 'Abonos' : 'Abonar'}
-                    </button>
-                  </div>
-                </div>
-              </div>
-            ` : ''}
-
-            <div class="my-3.5">
-              <span class="text-[11px] text-white/80 block">Nuevo ciclo (corte ${formatExcelDate(info.currentCutISO)}):</span>
-              <div class="text-2xl font-extrabold tracking-tight mt-0.5">${formatCurrency(cycleTotal)}</div>
-              <div class="flex items-center justify-between text-[11px] text-white/80 mt-1">
-                <span>${movCount} movimiento(s)</span>
-                ${momCycleTotal > 0 ? `<span class="bg-amber-400/25 text-amber-100 px-2 py-0.5 rounded-lg font-semibold">Mamá: ${formatCurrency(momCycleTotal)}</span>` : ''}
-              </div>
-            </div>
-
-            <div class="pt-2.5 border-t border-white/15 flex items-center justify-between text-[11px]">
-              <div>
-                <span class="text-white/70 block">Faltan ${info.daysToCut} día(s) p/corte</span>
-                <span class="font-bold text-white">Límite pago: ${formatExcelDate(info.dueISO)} ${info.isOverridden ? '*' : ''}</span>
-              </div>
-              <button type="button" onclick="event.stopPropagation(); openDueDateModal('${card.id}', '${info.currentCutISO}', '${info.dueISO}')" class="w-7 h-7 rounded-lg bg-white/15 hover:bg-white/25 flex items-center justify-center text-white transition cursor-pointer" title="Ajustar fecha límite de pago">
-                <i class="fa-solid fa-pen text-[10px]"></i>
-              </button>
+            <div>
+              <label class="block font-semibold text-slate-600 mb-1">Publishable / Anon Key</label>
+              <input type="password" id="sbKeyInput" placeholder="sb_publishable_..." class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl font-mono text-xs text-slate-800" />
             </div>
           </div>
-        `;
-      }).join('');
-    }
+        </div>
 
-    function viewClosedCycleMovements(cardId) {
-      document.getElementById('filterCard').value = cardId;
-      document.getElementById('filterCycle').value = 'previous';
-      document.getElementById('filterOwner').value = 'all';
-      document.getElementById('filterSearch').value = '';
-      switchTab('movimientos');
-    }
+        <div id="sbModalStatus" class="hidden p-3 rounded-xl text-xs font-medium border"></div>
 
-    function openCyclePaymentModal(cardId, cutISO, totalAmount) {
-      const card = appState.cards.find(c => c.id === cardId);
-      const key = `${cardId}_${cutISO}`;
-      const existing = (appState.cyclePayments && appState.cyclePayments[key]) || { paidAmount: 0, isPaid: false };
+        <div class="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-slate-100">
+          <button type="button" onclick="disconnectSupabase()" id="sbDisconnectBtn" class="hidden text-rose-600 hover:underline font-semibold cursor-pointer">
+            Desconectar (Usar solo local)
+          </button>
+          <div class="flex gap-2 ml-auto">
+            <button type="button" onclick="closeSupabaseModal()" class="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 font-semibold text-slate-700 cursor-pointer">Cerrar</button>
+            <button type="button" id="sbConnectBtn" onclick="connectAndSyncSupabase()" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 font-bold text-white flex items-center gap-1.5 cursor-pointer">
+              <i class="fa-solid fa-plug"></i>
+              <span>Conectar y Sincronizar</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
 
-      document.getElementById('payCycleKeyInput').value = key;
-      document.getElementById('payCycleTotalInput').value = totalAmount;
-      document.getElementById('cyclePaymentSubtitle').textContent = `${card ? card.name : ''} — Corte del ${formatExcelDate(cutISO)}`;
-      document.getElementById('payCycleTotalDisplay').textContent = formatCurrency(totalAmount);
-      document.getElementById('payCycleAmountInput').value = existing.paidAmount > 0 ? existing.paidAmount.toFixed(2) : '';
-      document.getElementById('cyclePaymentModal').classList.remove('hidden');
-    }
-
-    function closeCyclePaymentModal() {
-      document.getElementById('cyclePaymentModal').classList.add('hidden');
-    }
-
-    function fillFullCyclePayment() {
-      const total = parseFloat(document.getElementById('payCycleTotalInput').value) || 0;
-      document.getElementById('payCycleAmountInput').value = total.toFixed(2);
-    }
-
-    function clearCyclePaymentAmount() {
-      document.getElementById('payCycleAmountInput').value = '0.00';
-    }
-
-    function saveCyclePayment() {
-      const key = document.getElementById('payCycleKeyInput').value;
-      const total = parseFloat(document.getElementById('payCycleTotalInput').value) || 0;
-      const paid = Math.max(0, parseFloat(document.getElementById('payCycleAmountInput').value) || 0);
-
-      if (!appState.cyclePayments) appState.cyclePayments = {};
-      appState.cyclePayments[key] = {
-        paidAmount: paid,
-        isPaid: paid >= total - 0.01 && total > 0
-      };
-
-      saveState();
-      refreshAllViews();
-      closeCyclePaymentModal();
-      showToast(paid >= total - 0.01 ? '¡Corte marcado como liquidado al 100%!' : `Abono de ${formatCurrency(paid)} registrado.`);
-    }
-
-    function selectCardFilter(cardId) {
-      const filterEl = document.getElementById('filterCard');
-      filterEl.value = filterEl.value === cardId ? 'all' : cardId;
-      document.getElementById('filterCycle').value = 'current';
-      renderCardsDashboard();
-      renderMovementsTable();
-    }
-<!-- ... existing code ... -->
+  <!-- MÓDULOS JAVASCRIPT SEPARADOS -->
+  <script src="app-core.js?v=1"></script>
+  <script src="app-ui.js?v=1"></script>
+</body>
+</html>

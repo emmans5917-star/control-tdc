@@ -224,11 +224,21 @@ function escapeHTML(str) {
 function normalizeSupabaseUrl(rawUrl) {
   let clean = (rawUrl || '').trim();
   clean = clean.replace(/\/rest\/v1\/?$/i, '');
+  clean = clean.replace(/\/auth\/v1\/?$/i, '');
   clean = clean.replace(/\/+$/, '');
   return clean;
 }
 
 function getActiveSupabaseCreds() {
+  if (DEFAULT_SUPABASE_URL && DEFAULT_SUPABASE_KEY && !DEFAULT_SUPABASE_KEY.includes('PEGA_AQUI')) {
+    const cleanCreds = {
+      url: normalizeSupabaseUrl(DEFAULT_SUPABASE_URL),
+      key: DEFAULT_SUPABASE_KEY.trim()
+    };
+    localStorage.setItem(SB_CONFIG_KEY, JSON.stringify(cleanCreds));
+    return cleanCreds;
+  }
+
   try {
     const saved = JSON.parse(localStorage.getItem(SB_CONFIG_KEY) || 'null');
     if (saved && saved.url && saved.key) {
@@ -236,15 +246,12 @@ function getActiveSupabaseCreds() {
     }
   } catch (e) {}
 
-  if (DEFAULT_SUPABASE_URL && DEFAULT_SUPABASE_KEY && !DEFAULT_SUPABASE_KEY.includes('PEGA_AQUI')) {
-    return { url: normalizeSupabaseUrl(DEFAULT_SUPABASE_URL), key: DEFAULT_SUPABASE_KEY.trim() };
-  }
   return null;
 }
 
 function createSupabaseClientInstance(url, key) {
   if (!window.supabase || typeof window.supabase.createClient !== 'function') {
-    throw new Error('La librería de Supabase no terminó de cargar. Revisa tu conexión a internet.');
+    throw new Error('No se pudo cargar la librería de Supabase. Verifica tu conexión a internet.');
   }
   return window.supabase.createClient(url, key, {
     global: {
@@ -289,20 +296,22 @@ async function initAuthAndCloud() {
 
   if (!creds) {
     updateCloudBadgeUI(false);
-    if (setupDetails) setupDetails.open = true;
+    if (setupDetails) {
+      setupDetails.classList.remove('hidden');
+      setupDetails.open = true;
+    }
     if (lockScreen) lockScreen.classList.remove('hidden');
     return false;
   }
 
-  // Ocultar el acordeón de configuración si las credenciales ya vienen de fábrica en index.html
-  if (setupDetails && DEFAULT_SUPABASE_URL && DEFAULT_SUPABASE_KEY && !DEFAULT_SUPABASE_KEY.includes('PEGA_AQUI')) {
+  if (setupDetails) {
     setupDetails.classList.add('hidden');
   }
 
-  document.getElementById('loginSbUrlInput').value = creds.url;
-  document.getElementById('loginSbKeyInput').value = creds.key;
-  document.getElementById('sbUrlInput').value = creds.url;
-  document.getElementById('sbKeyInput').value = creds.key;
+  const urlIn = document.getElementById('loginSbUrlInput');
+  const keyIn = document.getElementById('loginSbKeyInput');
+  if (urlIn) urlIn.value = creds.url;
+  if (keyIn) keyIn.value = creds.key;
 
   try {
     sbClient = createSupabaseClientInstance(creds.url, creds.key);
@@ -338,29 +347,37 @@ async function initAuthAndCloud() {
 }
 
 async function handleAuthLogin(e) {
-  e.preventDefault();
-  const email = document.getElementById('loginEmailInput').value.trim();
-  const password = document.getElementById('loginPasswordInput').value;
+  if (e && typeof e.preventDefault === 'function') e.preventDefault();
+
+  const email = (document.getElementById('loginEmailInput').value || '').trim();
+  const password = document.getElementById('loginPasswordInput').value || '';
   const errBox = document.getElementById('loginErrorMsg');
   const btn = document.getElementById('loginSubmitBtn');
 
-  const inputUrl = normalizeSupabaseUrl(document.getElementById('loginSbUrlInput').value);
-  const inputKey = document.getElementById('loginSbKeyInput').value.trim();
+  errBox.classList.add('hidden');
 
-  let creds = getActiveSupabaseCreds();
-  if (inputUrl && inputKey) {
-    creds = { url: inputUrl, key: inputKey };
-    localStorage.setItem(SB_CONFIG_KEY, JSON.stringify(creds));
-  }
-
-  if (!creds) {
-    errBox.textContent = 'Primero configura tu Project URL y Publishable Key de Supabase desplegando la opción de arriba.';
+  if (!email || !password) {
+    errBox.textContent = 'Ingresa tu correo electrónico y contraseña.';
     errBox.classList.remove('hidden');
-    document.getElementById('loginSbSetupDetails').open = true;
     return;
   }
 
-  errBox.classList.add('hidden');
+  let creds = getActiveSupabaseCreds();
+  if (!creds) {
+    const inputUrl = normalizeSupabaseUrl(document.getElementById('loginSbUrlInput').value);
+    const inputKey = document.getElementById('loginSbKeyInput').value.trim();
+    if (inputUrl && inputKey) {
+      creds = { url: inputUrl, key: inputKey };
+      localStorage.setItem(SB_CONFIG_KEY, JSON.stringify(creds));
+    }
+  }
+
+  if (!creds) {
+    errBox.textContent = 'No se encontraron las credenciales de Supabase.';
+    errBox.classList.remove('hidden');
+    return;
+  }
+
   btn.disabled = true;
   btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> <span>Verificando acceso...</span>';
 
@@ -374,19 +391,18 @@ async function handleAuthLogin(e) {
         : error.message);
     }
 
-    document.getElementById('sbUrlInput').value = creds.url;
-    document.getElementById('sbKeyInput').value = creds.key;
     document.getElementById('authLockScreen').classList.add('hidden');
     updateCloudBadgeUI(true, data.user.email);
 
     const pulled = await pullFromSupabase();
     if (pulled) {
-      refreshAllViews();
+      if (typeof refreshAllViews === 'function') refreshAllViews();
       showToast(`Bienvenido, ${data.user.email}`);
     } else {
       showToast('Sesión iniciada. Si tus tablas están vacías, sincroniza tus datos.', 'warning');
     }
   } catch (err) {
+    console.error('Login error:', err);
     errBox.textContent = err.message || 'No se pudo iniciar sesión.';
     errBox.classList.remove('hidden');
   } finally {

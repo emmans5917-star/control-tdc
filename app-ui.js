@@ -78,8 +78,16 @@ function setReferenceDateToday() {
 function toggleMsiFields() {
   const type = document.getElementById('expType').value;
   const box = document.getElementById('msiFieldsContainer');
-  if (type === 'msi') box.classList.remove('hidden');
-  else box.classList.add('hidden');
+  const mciWrapper = document.getElementById('mciMonthlyFieldWrapper');
+  if (type === 'msi' || type === 'mci') {
+    box.classList.remove('hidden');
+    if (mciWrapper) {
+      if (type === 'mci') mciWrapper.classList.remove('hidden');
+      else mciWrapper.classList.add('hidden');
+    }
+  } else {
+    box.classList.add('hidden');
+  }
   updateLiveCyclePreview();
 }
 
@@ -89,6 +97,7 @@ function updateLiveCyclePreview() {
   const amount = parseFloat(document.getElementById('expAmount').value) || 0;
   const type = document.getElementById('expType').value;
   const msiMonths = parseInt(document.getElementById('expMsiMonths').value, 10) || 1;
+  const mciMonthly = parseFloat(document.getElementById('expMciMonthly')?.value) || 0;
   const beforeCutDawn = document.getElementById('expBeforeCutDawn').checked;
 
   const card = appState.cards.find(c => c.id === cardId);
@@ -102,6 +111,9 @@ function updateLiveCyclePreview() {
   let extra = '';
   if (type === 'msi' && amount > 0) {
     extra = ` · ${formatCurrency(amount / msiMonths)}/mes (${msiMonths} MSI)`;
+  } else if (type === 'mci' && amount > 0) {
+    const mAmt = mciMonthly > 0 ? mciMonthly : (amount / msiMonths);
+    extra = ` · ${formatCurrency(mAmt)}/mes (${msiMonths} MCI)`;
   }
 
   preview.innerHTML = `
@@ -117,8 +129,10 @@ function handleAddExpense(e) {
   const concepto = document.getElementById('expConcept').value.trim();
   const amount = parseFloat(document.getElementById('expAmount').value);
   const type = document.getElementById('expType').value;
-  const msiMonths = type === 'msi' ? parseInt(document.getElementById('expMsiMonths').value, 10) : 1;
-  const msiStart = type === 'msi' ? parseInt(document.getElementById('expMsiStart').value, 10) : 1;
+  const isDeferred = type === 'msi' || type === 'mci';
+  const msiMonths = isDeferred ? parseInt(document.getElementById('expMsiMonths').value, 10) : 1;
+  const msiStart = isDeferred ? parseInt(document.getElementById('expMsiStart').value, 10) : 1;
+  const customMonthly = type === 'mci' ? (parseFloat(document.getElementById('expMciMonthly')?.value) || 0) : 0;
   const forMom = document.getElementById('expForMom').checked;
   const beforeCutDawn = document.getElementById('expBeforeCutDawn').checked;
 
@@ -133,6 +147,7 @@ function handleAddExpense(e) {
     type,
     msiMonths,
     msiStart,
+    customMonthly,
     forMom,
     beforeCutDawn
   };
@@ -143,6 +158,7 @@ function handleAddExpense(e) {
 
   document.getElementById('expConcept').value = '';
   document.getElementById('expAmount').value = '';
+  if (document.getElementById('expMciMonthly')) document.getElementById('expMciMonthly').value = '';
   document.getElementById('expForMom').checked = false;
   document.getElementById('expBeforeCutDawn').checked = false;
 
@@ -357,8 +373,12 @@ function renderMovementsTable() {
     if (cycleFilter === 'all') {
       const cutISO = getCycleCutDateForDate(exp.fecha, card.cutDay, exp.beforeCutDawn);
       const dueISO = appState.dueDateOverrides[`${card.id}_${cutISO}`] || addDaysISO(cutISO, card.graceDays);
-      const displayAmount = exp.type === 'msi' ? (Number(exp.amount) / Number(exp.msiMonths)) : Number(exp.amount);
-      rows.push({ exp, card, cutISO, dueISO, displayAmount, msiInfo: exp.type === 'msi' ? `${exp.msiStart}/${exp.msiMonths} MSI` : null });
+      const isDef = exp.type === 'msi' || exp.type === 'mci';
+      const displayAmount = isDef
+        ? ((exp.type === 'mci' && Number(exp.customMonthly) > 0) ? Number(exp.customMonthly) : (Number(exp.amount) / Number(exp.msiMonths)))
+        : Number(exp.amount);
+      const tag = exp.type === 'mci' ? `${exp.msiStart}/${exp.msiMonths} MCI` : exp.type === 'msi' ? `${exp.msiStart}/${exp.msiMonths} MSI` : null;
+      rows.push({ exp, card, cutISO, dueISO, displayAmount, msiInfo: tag, isMci: exp.type === 'mci' });
     } else {
       const targetCutISO = cycleFilter === 'current'
         ? info.currentCutISO
@@ -369,13 +389,15 @@ function renderMovementsTable() {
       const res = getExpenseAmountForCycle(exp, targetCutISO, card.cutDay);
       if (res.applies) {
         const dueISO = appState.dueDateOverrides[`${card.id}_${targetCutISO}`] || addDaysISO(targetCutISO, card.graceDays);
+        const tag = res.installmentNumber ? `${res.installmentNumber}/${res.totalMonths} ${res.isMci ? 'MCI' : 'MSI'}` : null;
         rows.push({
           exp,
           card,
           cutISO: targetCutISO,
           dueISO,
           displayAmount: res.amount,
-          msiInfo: res.installmentNumber ? `${res.installmentNumber}/${res.totalMonths} MSI` : null
+          msiInfo: tag,
+          isMci: Boolean(res.isMci)
         });
       }
     }
@@ -401,11 +423,9 @@ function renderMovementsTable() {
       </tr>
     `;
     return;
-  }
-
-  tbody.innerHTML = rows.map(({ exp, card, cutISO, dueISO, displayAmount, msiInfo }) => {
+  tbody.innerHTML = rows.map(({ exp, card, cutISO, dueISO, displayAmount, msiInfo, isMci }) => {
     const typeBadge = msiInfo
-      ? `<span class="px-2 py-0.5 rounded-lg bg-indigo-50 text-indigo-700 border border-indigo-200 font-bold text-[11px]">${msiInfo}</span>`
+      ? `<span class="px-2 py-0.5 rounded-lg ${isMci ? 'bg-rose-50 text-rose-700 border-rose-200' : 'bg-indigo-50 text-indigo-700 border-indigo-200'} border font-bold text-[11px]">${msiInfo}</span>`
       : exp.type === 'domiciliado'
       ? `<span class="px-2 py-0.5 rounded-lg bg-sky-50 text-sky-700 border border-sky-200 font-semibold text-[11px]">Domiciliado</span>`
       : `<span class="px-2 py-0.5 rounded-lg bg-slate-100 text-slate-600 font-medium text-[11px]">Contado</span>`;
@@ -413,6 +433,8 @@ function renderMovementsTable() {
     const momBadge = exp.forMom
       ? `<span class="ml-1.5 px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-200 font-bold text-[10px]">Mamá</span>`
       : '';
+
+    const isDeferred = exp.type === 'msi' || exp.type === 'mci';
 
     return `
       <tr class="hover:bg-slate-50/90 transition">
@@ -422,7 +444,7 @@ function renderMovementsTable() {
         </td>
         <td class="py-3 px-3.5 font-semibold text-slate-900">
           ${escapeHTML(exp.concepto)}${momBadge}
-          ${exp.type === 'msi' ? `<span class="block text-[10px] text-slate-400 font-normal">Total compra: ${formatCurrency(exp.amount)}</span>` : ''}
+          ${isDeferred ? `<span class="block text-[10px] text-slate-400 font-normal">Capital original: ${formatCurrency(exp.amount)}</span>` : ''}
         </td>
         <td class="py-3 px-3.5 whitespace-nowrap">${typeBadge}</td>
         <td class="py-3 px-3.5 font-medium text-slate-600 whitespace-nowrap">${formatExcelDate(cutISO)}</td>
@@ -568,7 +590,7 @@ function renderDomiciliadosAndMsi() {
   const domGrid = document.getElementById('domiciliadosGrid');
   const msiGrid = document.getElementById('msiActiveGrid');
 
-  const msiList = appState.expenses.filter(e => e.type === 'msi' && Number(e.msiMonths) > 1);
+  const msiList = appState.expenses.filter(e => (e.type === 'msi' || e.type === 'mci') && Number(e.msiMonths) > 1);
   document.getElementById('badgeCountDomiciliados').textContent = appState.domiciliados.length + msiList.length;
 
   if (activeTab === 'domiciliados') {
@@ -610,26 +632,42 @@ function renderDomiciliadosAndMsi() {
     msiGrid.innerHTML = msiList.map(exp => {
       const card = appState.cards.find(c => c.id === exp.cardId);
       const info = card ? getCardCycleInfo(card, referenceDateStr) : null;
-      const res = card ? getExpenseAmountForCycle(exp, info.currentCutISO, card.cutDay) : { applies: false };
-      const monthly = Number(exp.amount) / Number(exp.msiMonths);
+
+      // Si el corte cerrado anterior aún no está pagado y este MSI ya aplicaba ahí, mostrar el pago vigente por cubrir
+      let targetCutForBadge = info ? info.currentCutISO : null;
+      if (card && info) {
+        const prevKey = `${card.id}_${info.prevCutISO}`;
+        const prevPaid = appState.cyclePayments && appState.cyclePayments[prevKey] && appState.cyclePayments[prevKey].isPaid;
+        const prevCheck = getExpenseAmountForCycle(exp, info.prevCutISO, card.cutDay);
+        if (!prevPaid && prevCheck.applies) {
+          targetCutForBadge = info.prevCutISO;
+        }
+      }
+
+      const res = card ? getExpenseAmountForCycle(exp, targetCutForBadge, card.cutDay) : { applies: false };
+      const isMci = exp.type === 'mci';
+      const monthly = res.applies
+        ? res.amount
+        : ((isMci && Number(exp.customMonthly) > 0) ? Number(exp.customMonthly) : Number(exp.amount) / Number(exp.msiMonths));
       const currentInst = res.installmentNumber || Number(exp.msiStart) || 1;
       const pct = Math.min(100, Math.round((currentInst / Number(exp.msiMonths)) * 100));
 
       return `
-        <div class="p-4 rounded-2xl border border-slate-200 bg-white space-y-2.5">
+        <div class="p-4 rounded-2xl border ${isMci ? 'border-rose-200 bg-rose-50/20' : 'border-slate-200 bg-white'} space-y-2.5">
           <div class="flex items-start justify-between gap-2">
             <div>
               <span class="px-2 py-0.5 rounded-lg border text-[10px] font-bold ${card ? card.badgeBg : ''}">${card ? escapeHTML(card.name) : ''}</span>
+              ${isMci ? '<span class="ml-1 px-2 py-0.5 rounded-lg bg-rose-100 text-rose-800 text-[10px] font-bold">Con Intereses</span>' : ''}
               <h4 class="text-sm font-bold text-slate-900 mt-1">${escapeHTML(exp.concepto)} ${exp.forMom ? '<span class="text-[10px] bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded-full">Mamá</span>' : ''}</h4>
-              <span class="text-[11px] text-slate-500">Compra del ${formatExcelDate(exp.fecha)} · Total: ${formatCurrency(exp.amount)}</span>
+              <span class="text-[11px] text-slate-500">Operación del ${formatExcelDate(exp.fecha)} · Capital original: ${formatCurrency(exp.amount)}</span>
             </div>
             <div class="text-right">
-              <span class="text-sm font-extrabold text-indigo-700 tabular-nums">${formatCurrency(monthly)}/mes</span>
+              <span class="text-sm font-extrabold ${isMci ? 'text-rose-700' : 'text-indigo-700'} tabular-nums">${formatCurrency(monthly)}/mes</span>
               <span class="block text-[11px] font-bold text-slate-600">Pago ${currentInst} de ${exp.msiMonths}</span>
             </div>
           </div>
           <div class="w-full bg-slate-100 h-2 rounded-full overflow-hidden">
-            <div class="bg-indigo-600 h-full rounded-full" style="width: ${pct}%"></div>
+            <div class="${isMci ? 'bg-rose-600' : 'bg-indigo-600'} h-full rounded-full" style="width: ${pct}%"></div>
           </div>
         </div>
       `;

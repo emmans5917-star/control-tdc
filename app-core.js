@@ -1,6 +1,6 @@
 // =========================================================================
 // ARCHIVO 2 DE 3: app-core.js
-// Lógica de fechas de corte, MSI, abonos, Auth y sincronización Supabase
+// Lógica de fechas de corte, MSI/MCI, abonos, Auth y sincronización Supabase
 // =========================================================================
 
 const STORAGE_KEY = 'finanzasmx_tdc_state_v1';
@@ -11,7 +11,7 @@ const DEFAULT_SUPABASE_KEY = (window.FINANZAS_CONFIG && window.FINANZAS_CONFIG.S
 
 let sbClient = null;
 let isCloudConnected = false;
-let dbAmountColumn = 'amount'; // Se detecta automáticamente ('amount' o 'monto')
+let dbAmountColumn = 'importe';
 
 const DEFAULT_CARDS = [
   {
@@ -24,7 +24,7 @@ const DEFAULT_CARDS = [
     badgeBg: 'bg-red-100 text-red-800 border-red-200'
   },
   {
-    id: 'oro',
+    id: 'oro_banamex',
     name: 'Oro Banamex',
     bank: 'Citibanamex',
     cutDay: 6,
@@ -33,7 +33,7 @@ const DEFAULT_CARDS = [
     badgeBg: 'bg-amber-100 text-amber-900 border-amber-200'
   },
   {
-    id: 'joy',
+    id: 'joy_banamex',
     name: 'Joy Banamex',
     bank: 'Citibanamex',
     cutDay: 13,
@@ -42,7 +42,7 @@ const DEFAULT_CARDS = [
     badgeBg: 'bg-purple-100 text-purple-900 border-purple-200'
   },
   {
-    id: 'bbva',
+    id: 'bbva_oro',
     name: 'BBVA Oro',
     bank: 'BBVA México',
     cutDay: 22,
@@ -183,8 +183,6 @@ function getExpenseAmountForCycle(exp, targetCutISO, cardCutDay) {
       if (exp.type === 'mci' && Number(exp.customMonthly) > 0) {
         monthlyAmount = Number(exp.customMonthly);
       } else if (Number(exp.firstInstallmentAmount) > 0 && totalMonths > 1) {
-        // Si el banco redondeó la 1ª mensualidad (ej. BBVA $90.00 en lugar de $89.67),
-        // el resto se prorratea exactamente entre las mensualidades restantes
         if (monthsElapsed === 0) {
           monthlyAmount = Number(exp.firstInstallmentAmount);
         } else {
@@ -439,7 +437,7 @@ function bypassAuthToLocalMode() {
 
 function extractNumericAmount(row) {
   if (!row || typeof row !== 'object') return 0;
-  const candidates = ['amount', 'monto', 'importe', 'total', 'cargo', 'valor'];
+  const candidates = ['importe', 'amount', 'monto', 'total', 'cargo', 'valor'];
   for (const key of candidates) {
     if (row[key] !== undefined && row[key] !== null && !isNaN(Number(row[key]))) {
       dbAmountColumn = key;
@@ -448,10 +446,35 @@ function extractNumericAmount(row) {
   }
   return 0;
 }
+
+async function pullFromSupabase() {
+  if (!sbClient) return false;
+  try {
+    const [resCards, resMovs, resDoms, resOverrides, resPayments] = await Promise.all([
+      sbClient.from('tdc_tarjetas').select('*'),
+      sbClient.from('tdc_movimientos').select('*').order('fecha', { ascending: true }),
+      sbClient.from('tdc_domiciliados').select('*'),
+      sbClient.from('tdc_ajustes_pago').select('*'),
+      sbClient.from('tdc_abonos_corte').select('*')
+    ]);
+
+    if (resCards.error || resMovs.error) return false;
+
+    if (resCards.data && resCards.data.length > 0) {
+      appState.cards = resCards.data.map(r => ({
+        id: r.id,
+        name: r.name,
+        bank: r.bank,
+        cutDay: Number(r.cut_day),
+        graceDays: Number(r.grace_days),
+        gradient: r.gradient || 'from-slate-700 to-slate-900',
+        badgeBg: r.badge_bg || 'bg-slate-100 text-slate-800 border-slate-200'
+      }));
+    }
+
     appState.expenses = (resMovs.data || []).map(r => {
       const rawConcept = r.concepto || '';
-      const isBanamexDiferimiento = rawConcept.includes('DIFERIMIENTO DE SALDO APP MOBILE');
-      // Ajustes exactos de 1ª mensualidad redondeada por BBVA en estado de cuenta
+      const isBanamexDiferimiento = rawConcept.toUpperCase().includes('DIFERIMIENTO DE SALDO APP MOBILE');
       const bbvaFirstInstallments = {
         'mov_bbva_wmexpress_3msi': 90.00,
         'mov_bbva_simi_3msi': 77.00,
@@ -463,24 +486,25 @@ function extractNumericAmount(row) {
         fecha: r.fecha,
         concepto: rawConcept,
         amount: extractNumericAmount(r),
-        type: isBanamexDiferimiento ? 'mci' : (r.type || r.modalidad || 'contado'),
-        msiMonths: isBanamexDiferimiento ? 12 : (Number(r.msi_months ?? r.msi_actual ?? r.msi_total ?? 1) || 1),
-        msiStart: Number(r.msi_start ?? r.msi_current ?? 1) || 1,
+        type: isBanamexDiferimiento ? 'mci' : (r.modalidad || r.type || 'contado'),
+        msiMonths: isBanamexDiferimiento ? 12 : (Number(r.msi_months ?? r.msi_total ?? 1) || 1),
+        msiStart: Number(r.msi_current ?? r.msi_start ?? 1) || 1,
         customMonthly: isBanamexDiferimiento ? 391.09 : (Number(r.custom_monthly) || 0),
         firstInstallmentAmount: bbvaFirstInstallments[r.id] || 0,
-        forMom: Boolean(r.for_mom ?? r.para_mama ?? r.es_mama),
+        forMom: Boolean(r.para_mama ?? r.for_mom ?? r.es_mama),
         beforeCutDawn: Boolean(r.before_cut_dawn ?? r.antes_corte)
       };
     });
 
-    // Asegurar que exista el diferimiento de Banamex en Oro Banamex (corte 06-dic = pago 2 de 12)
+    const oroCard = appState.cards.find(c => c.id === 'oro_banamex') || appState.cards.find(c => c.id === 'oro');
+    const oroCardId = oroCard ? oroCard.id : 'oro_banamex';
     const hasDiferimiento = appState.expenses.some(e =>
-      e.cardId === 'oro' && e.concepto.toUpperCase().includes('DIFERIMIENTO DE SALDO')
+      (e.cardId === 'oro_banamex' || e.cardId === 'oro') && e.concepto.toUpperCase().includes('DIFERIMIENTO DE SALDO')
     );
     if (!hasDiferimiento) {
       appState.expenses.push({
         id: 'mov_banamex_dif_4000',
-        cardId: 'oro',
+        cardId: oroCardId,
         fecha: '2026-11-06',
         concepto: 'DIFERIMIENTO DE SALDO APP MOBILE (25% anual)',
         amount: 4000.00,
@@ -499,8 +523,8 @@ function extractNumericAmount(row) {
       cardId: r.card_id,
       concepto: r.concepto,
       amount: extractNumericAmount(r),
-      day: Number(r.day ?? r.dia_cargo ?? 15) || 15,
-      forMom: Boolean(r.for_mom ?? r.es_mama)
+      day: Number(r.day_of_month ?? r.day ?? r.dia_cargo ?? 15) || 15,
+      forMom: Boolean(r.para_mama ?? r.for_mom ?? r.es_mama)
     }));
 
     const ovMap = {};
@@ -550,11 +574,10 @@ async function pushLocalDataToSupabase(silent = false) {
           card_id: e.cardId,
           fecha: e.fecha,
           concepto: e.concepto,
-          type: e.type || 'contado',
+          modalidad: e.type || 'contado',
           msi_months: Number(e.msiMonths) || 1,
-          msi_start: Number(e.msiStart) || 1,
-          for_mom: Boolean(e.forMom),
-          before_cut_dawn: Boolean(e.beforeCutDawn)
+          msi_current: Number(e.msiStart) || 1,
+          para_mama: Boolean(e.forMom)
         };
         row[dbAmountColumn] = Number(e.amount);
         return row;
@@ -568,8 +591,8 @@ async function pushLocalDataToSupabase(silent = false) {
           id: d.id,
           card_id: d.cardId,
           concepto: d.concepto,
-          day: Number(d.day) || 15,
-          for_mom: Boolean(d.forMom)
+          day_of_month: Number(d.day) || 15,
+          active: true
         };
         row[dbAmountColumn] = Number(d.amount);
         return row;

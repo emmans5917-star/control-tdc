@@ -375,7 +375,7 @@ function renderMovementsTable() {
       const dueISO = appState.dueDateOverrides[`${card.id}_${cutISO}`] || addDaysISO(cutISO, card.graceDays);
       const isDef = exp.type === 'msi' || exp.type === 'mci';
       const displayAmount = isDef
-        ? ((exp.type === 'mci' && Number(exp.customMonthly) > 0) ? Number(exp.customMonthly) : (Number(exp.amount) / Number(exp.msiMonths)))
+        ? ((exp.type === 'mci' && Number(exp.customMonthly) > 0) ? Number(exp.customMonthly) : (Number(exp.firstInstallmentAmount) > 0 ? Number(exp.firstInstallmentAmount) : (Number(exp.amount) / Number(exp.msiMonths))))
         : Number(exp.amount);
       const tag = exp.type === 'mci' ? `${exp.msiStart}/${exp.msiMonths} MCI` : exp.type === 'msi' ? `${exp.msiStart}/${exp.msiMonths} MSI` : null;
       rows.push({ exp, card, cutISO, dueISO, displayAmount, msiInfo: tag, isMci: exp.type === 'mci' });
@@ -423,6 +423,8 @@ function renderMovementsTable() {
       </tr>
     `;
     return;
+  }
+
   tbody.innerHTML = rows.map(({ exp, card, cutISO, dueISO, displayAmount, msiInfo, isMci }) => {
     const typeBadge = msiInfo
       ? `<span class="px-2 py-0.5 rounded-lg ${isMci ? 'bg-rose-50 text-rose-700 border-rose-200' : 'bg-indigo-50 text-indigo-700 border-indigo-200'} border font-bold text-[11px]">${msiInfo}</span>`
@@ -633,7 +635,6 @@ function renderDomiciliadosAndMsi() {
       const card = appState.cards.find(c => c.id === exp.cardId);
       const info = card ? getCardCycleInfo(card, referenceDateStr) : null;
 
-      // Si el corte cerrado anterior aún no está pagado y este MSI ya aplicaba ahí, mostrar el pago vigente por cubrir
       let targetCutForBadge = info ? info.currentCutISO : null;
       if (card && info) {
         const prevKey = `${card.id}_${info.prevCutISO}`;

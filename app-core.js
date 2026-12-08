@@ -172,18 +172,34 @@ function getMonthDifference(startCutISO, targetCutISO) {
 
 function getExpenseAmountForCycle(exp, targetCutISO, cardCutDay) {
   const firstCutISO = getCycleCutDateForDate(exp.fecha, cardCutDay, exp.beforeCutDawn);
-  if (exp.type === 'msi' && Number(exp.msiMonths) > 1) {
+  if ((exp.type === 'msi' || exp.type === 'mci') && Number(exp.msiMonths) > 1) {
     const monthsElapsed = getMonthDifference(firstCutISO, targetCutISO);
     const startInstallment = Number(exp.msiStart) || 1;
     const currentInstallment = startInstallment + monthsElapsed;
     const totalMonths = Number(exp.msiMonths);
 
     if (monthsElapsed >= 0 && currentInstallment <= totalMonths) {
+      let monthlyAmount = 0;
+      if (exp.type === 'mci' && Number(exp.customMonthly) > 0) {
+        monthlyAmount = Number(exp.customMonthly);
+      } else if (Number(exp.firstInstallmentAmount) > 0 && totalMonths > 1) {
+        // Si el banco redondeó la 1ª mensualidad (ej. BBVA $90.00 en lugar de $89.67),
+        // el resto se prorratea exactamente entre las mensualidades restantes
+        if (monthsElapsed === 0) {
+          monthlyAmount = Number(exp.firstInstallmentAmount);
+        } else {
+          const remainingBalance = Number(exp.amount) - Number(exp.firstInstallmentAmount);
+          monthlyAmount = remainingBalance / (totalMonths - 1);
+        }
+      } else {
+        monthlyAmount = Number(exp.amount) / totalMonths;
+      }
       return {
         applies: true,
-        amount: Number(exp.amount) / totalMonths,
+        amount: monthlyAmount,
         installmentNumber: currentInstallment,
-        totalMonths
+        totalMonths,
+        isMci: exp.type === 'mci'
       };
     }
     return { applies: false, amount: 0 };
@@ -432,44 +448,51 @@ function extractNumericAmount(row) {
   }
   return 0;
 }
-
-async function pullFromSupabase() {
-  if (!sbClient) return false;
-  try {
-    const [resCards, resMovs, resDoms, resOverrides, resPayments] = await Promise.all([
-      sbClient.from('tdc_tarjetas').select('*'),
-      sbClient.from('tdc_movimientos').select('*').order('fecha', { ascending: true }),
-      sbClient.from('tdc_domiciliados').select('*'),
-      sbClient.from('tdc_ajustes_pago').select('*'),
-      sbClient.from('tdc_abonos_corte').select('*')
-    ]);
-
-    if (resCards.error || resMovs.error) return false;
-
-    if (resCards.data && resCards.data.length > 0) {
-      appState.cards = resCards.data.map(r => ({
+    appState.expenses = (resMovs.data || []).map(r => {
+      const rawConcept = r.concepto || '';
+      const isBanamexDiferimiento = rawConcept.includes('DIFERIMIENTO DE SALDO APP MOBILE');
+      // Ajustes exactos de 1ª mensualidad redondeada por BBVA en estado de cuenta
+      const bbvaFirstInstallments = {
+        'mov_bbva_wmexpress_3msi': 90.00,
+        'mov_bbva_simi_3msi': 77.00,
+        'mov_bbva_merpago_3msi': 267.00
+      };
+      return {
         id: r.id,
-        name: r.name,
-        bank: r.bank,
-        cutDay: Number(r.cut_day),
-        graceDays: Number(r.grace_days),
-        gradient: r.gradient || 'from-slate-700 to-slate-900',
-        badgeBg: r.badge_bg || 'bg-slate-100 text-slate-800 border-slate-200'
-      }));
-    }
+        cardId: r.card_id,
+        fecha: r.fecha,
+        concepto: rawConcept,
+        amount: extractNumericAmount(r),
+        type: isBanamexDiferimiento ? 'mci' : (r.type || r.modalidad || 'contado'),
+        msiMonths: isBanamexDiferimiento ? 12 : (Number(r.msi_months ?? r.msi_actual ?? r.msi_total ?? 1) || 1),
+        msiStart: Number(r.msi_start ?? r.msi_current ?? 1) || 1,
+        customMonthly: isBanamexDiferimiento ? 391.09 : (Number(r.custom_monthly) || 0),
+        firstInstallmentAmount: bbvaFirstInstallments[r.id] || 0,
+        forMom: Boolean(r.for_mom ?? r.para_mama ?? r.es_mama),
+        beforeCutDawn: Boolean(r.before_cut_dawn ?? r.antes_corte)
+      };
+    });
 
-    appState.expenses = (resMovs.data || []).map(r => ({
-      id: r.id,
-      cardId: r.card_id,
-      fecha: r.fecha,
-      concepto: r.concepto,
-      amount: extractNumericAmount(r),
-      type: r.type || r.modalidad || 'contado',
-      msiMonths: Number(r.msi_months ?? r.msi_total ?? 1) || 1,
-      msiStart: Number(r.msi_start ?? r.msi_actual ?? 1) || 1,
-      forMom: Boolean(r.for_mom ?? r.es_mama),
-      beforeCutDawn: Boolean(r.before_cut_dawn ?? r.antes_corte)
-    }));
+    // Asegurar que exista el diferimiento de Banamex en Oro Banamex (corte 06-dic = pago 2 de 12)
+    const hasDiferimiento = appState.expenses.some(e =>
+      e.cardId === 'oro' && e.concepto.toUpperCase().includes('DIFERIMIENTO DE SALDO')
+    );
+    if (!hasDiferimiento) {
+      appState.expenses.push({
+        id: 'mov_banamex_dif_4000',
+        cardId: 'oro',
+        fecha: '2026-11-06',
+        concepto: 'DIFERIMIENTO DE SALDO APP MOBILE (25% anual)',
+        amount: 4000.00,
+        type: 'mci',
+        msiMonths: 12,
+        msiStart: 1,
+        customMonthly: 391.09,
+        forMom: false,
+        beforeCutDawn: true
+      });
+      await pushLocalDataToSupabase(true);
+    }
 
     appState.domiciliados = (resDoms.data || []).map(r => ({
       id: r.id,
